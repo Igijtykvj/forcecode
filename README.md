@@ -28,11 +28,11 @@ Once today's Daily Problem is solved, social feeds unlock under a behavioral hea
 - **Same-Day Escalation**: Each repeat doomscroll lock on the same day bumps the rating range by **`+100`** (capped at `3500`).
 - **High-Friction Emergency Pause**: Need to handle something urgent? Open **Emergency Pause** on the lock screen, wait a **60-second countdown**, and type the confirmation phrase to unlock non-social sites for **15 minutes** (social feeds stay blocked, and Hard Focus Mode resumes with the same problem when the timer expires).
 
-### 4. In-Overlay Problem Reader & One-Click VS Code / CPH Launch
-- **In-Overlay Codeforces Reader**: Both the Daily Gate and Hard Focus Mode curtains fetch and render the full Codeforces problem statement directly inside the Zen overlay using native Firefox **MathML** (`texToMathml.mjs` + `problemParser.mjs`, zero `innerHTML`), complete with Time/Memory limits, formatted sections, dark-mode-safe diagrams, per-sample **Copy** buttons, and a direct **Submit** button. If Cloudflare challenges the request, Forcecode gracefully falls back with a **Retry** / **Open on Codeforces** prompt.
+### 4. Embedded Codeforces Reader & One-Click VS Code / CPH Launch
+- **Embedded Codeforces Browser Pane**: Both the Daily Gate and Hard Focus Mode curtains embed a live Codeforces `<browser>` pane directly inside the Zen overlay (native MathJax, native Cloudflare check if prompted, and inline submission without leaving the lock screen), topped by a compact Zen-native action bar (**Open in VS Code**, **Check submission**, **Reload**, **Open in tab**, **Reroll**). A passive read-only frame script (`cf-capture-frame.js`) captures sample test cases once `.problem-statement` loads so CPH receives full examples.
 - **One-Click "Open in VS Code" (CPH + `.cpp` Fallback)**: Configure your local workspace folder in **Sine → Forcecode → VS Code & CPH Integration**:
-  - Opens your workspace via `vscode://file/...` and POSTs the Competitive Companion JSON payload (problem metadata + parsed samples) to **CPH** on `http://127.0.0.1:27121/` with automatic retries while VS Code boots.
-  - If CPH is disabled or doesn't respond, Forcecode automatically creates `<folder>/<contestId><index>.cpp` (using your optional `.cpp` template or a C++20 starter) and opens the file directly in VS Code.
+  - Opens your workspace via `vscode://file/...` and POSTs the Competitive Companion JSON payload (problem metadata + parsed samples) to **CPH** on `http://127.0.0.1:27121/` with a 45-second cold-start retry window, live elapsed timer, and an inline **Open .cpp now** escape hatch.
+  - If CPH is disabled, cancelled via **Open .cpp now**, or doesn't respond, Forcecode automatically creates `<folder>/<contestId><index>.cpp` (using your optional `.cpp` template or a C++20 starter) and opens the file directly in VS Code.
 
 ---
 
