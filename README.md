@@ -11,15 +11,15 @@ A **Zen Browser / Firefox Sine JS mod** that turns doomscrolling on **X, Faceboo
 - Tracks your **Daily Streak** (`currentStreak` and `bestStreak`).
 
 ### 2. Activity-Gated & Scroll-Aware Heat Meter v2 (`0%` → `100%`)
-Once today's Daily Problem is solved, social feeds unlock under a behavioral heat meter backed by a lightweight Firefox `JSWindowActor` (`telemetry-child.sys.mjs` / `telemetry-parent.sys.mjs`) on X, Facebook, Instagram, and Threads:
+Once today's Daily Problem is solved, social feeds unlock under a behavioral heat meter backed by a lightweight Zen-compatible frame script (`telemetry-frame.js`, injected only into X, Facebook, Instagram, and Threads tabs):
 
 - **Strict OS Input Idle (`30s`)**: Heat *only* rises when Zen Browser is focused, the active tab is a monitored social feed, AND OS input idle time (`nsIUserIdleService.idleTime`) is `< 30s`. Leaving Facebook open and walking away adds **0 heat** (even if a video autoplays).
 - **Scroll-Aware & Short-Form Video Rates**:
-  - **Dedicated DMs** (`/messages`, `/messenger`, `/direct`): **`0×`** (also exempt from Daily Social Gate).
-  - **Reading / Still** (`< 150px` main feed scroll in 15s — e.g. slow reading or chatting in a Facebook floating popup): **`0.35×`** (does not advance trance momentum).
+  - **Dedicated DMs** (`/messages`, `/messenger`, `/direct`): **`0×`** (exempt from Daily Social Gate and never trigger re-check penalties).
+  - **Chatting / Reading Still** (`< 150px` main feed scroll in 15s — e.g. slow reading or typing in a Facebook floating popup): **`0.35×`** (does not advance trance momentum or re-check dwell, so chatting/reading never triggers re-check penalties).
   - **Session Momentum on Active Feed Scrolling**: **`0.7×`** Quick rest (first 2 min) → **`1.0×`** Scrolling (2–5 min) → **`1.35×`** Trance ramp (5+ min continuous).
   - **Reels / Watch** (`/reel`, `/reels`, `/watch`): **`2.2×`** base, escalating to **`3.0×`** when rapid-flicking (`>= 3` video switches/min).
-- **Dwell-Gated Compulsive Re-Check**: Brief `< 10s` peeks (with `< 800px` scroll) are ignored. Once you settle in (`>= 10s` active OR `>= 800px` scrolled after being away `>= 15s`), a visit is logged in a rolling `30 min` window: visits `1–2` are free, then **`+6`** (3rd), **`+10`** (4th), **`+14`** (5th+).
+- **Dwell-Gated Compulsive Re-Check**: Brief `< 10s` peeks (with `< 800px` scroll) and non-scrolling reading/chatting (`0.35×`) or dedicated DMs (`0×`) are ignored. Once you actively scroll the feed or watch Reels for **`>= 10s` OR `>= 800px` scrolled** (after being away `>= 15s`), a visit is logged in a rolling `30 min` window: visits `1–2` are free, then **`+6`** (3rd), **`+10`** (4th), **`+14`** (5th+).
 - **Cooldown**: After **`60s`** of inactivity or non-social browsing, session momentum resets and heat drains at **`0.5×`** back to `0%`.
 - **Zen-Native HUD**: A razor-thin top heat edge + quiet Zen toast shows live heat & behavior state (`Reels 2.2×`, `Trance 1.35×`, etc.), and clicking the toolbar button opens a compact Zen-native popover.
 

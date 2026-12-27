@@ -29,6 +29,7 @@ import {
   getEffectiveMode,
   getEscalatedLockRatingRange,
   getHeatZone,
+  getRecheckSpikeForVisitCount,
   normalizeConfig,
   startEmergencyPause,
   tickState,
@@ -37,6 +38,9 @@ import {
 const XHTML_NS = "http://www.w3.org/1999/xhtml";
 const OBS_TOPIC = "forcecode:state-changed";
 const PREF_BRANCH = "forcecode.";
+const TELEMETRY_FRAME_SCRIPT = "chrome://sine/content/forcecode/telemetry-frame.js";
+const TELEMETRY_MESSAGE = "Forcecode:Telemetry";
+const TELEMETRY_STALE_MS = 5000;
 
 function initForcecodeWindow() {
   if (typeof window === "undefined" || typeof document === "undefined") return;
@@ -59,8 +63,9 @@ function initForcecodeWindow() {
   let config = readPreferences();
   let state = createInitialState(new Date());
   let cfCache = null;
-  let telemetryMod = null;
   let lastTelemetry = null;
+  const injectedFrameLoaders = new WeakSet();
+  const browserTelemetry = new WeakMap();
   let stateLoaded = false;
   let isAssigningProblem = false;
   let isVerifying = false;
@@ -1276,10 +1281,16 @@ function initForcecodeWindow() {
     }
     if (debugTelemetryEl) {
       const idleSec = Math.floor(getIdleTimeMs() / 1000);
-      const focused = Services.focus.activeWindow === window;
       const beh = state.lastBehavior || { behavior: "idle", multiplier: 0 };
       const tScroll = lastTelemetry ? `${lastTelemetry.recentScrollPx15s}px` : "n/a";
       const tReel = lastTelemetry ? `${lastTelemetry.reelSwitches60s}/m` : "n/a";
+      const tChat = lastTelemetry ? String(Boolean(lastTelemetry.isChatTyping)) : "n/a";
+      const visits = state.recentVisitTimestamps.length;
+      const nextSpike = getRecheckSpikeForVisitCount(visits + 1, config);
+      const dwell = Math.round(state.pendingVisitActiveSec || 0);
+      const commitSec = config.recheckCommitSeconds;
+      const scrollPx = Math.round(state.pendingVisitScrollPx || 0);
+      const commitPx = config.recheckCommitScrollPx;
       const dailyInfo = state.daily.completed
         ? `solved (${state.daily.currentStreak}d)`
         : state.daily.problem
@@ -1291,13 +1302,11 @@ function initForcecodeWindow() {
       debugTelemetryEl.textContent =
         `mode=${mode} | heat=${state.heat.toFixed(1)}% | ${beh.behavior}(${beh.multiplier}x) | idle=${idleSec}s/${config.idleSeconds}s${
           debugMockIdleMs != null ? " [SIM]" : ""
-        } | focus=${focused}\n` +
-        `url=${urlMatch.kind}${urlMatch.platform ? `(${urlMatch.platform})` : ""} | scroll15s=${tScroll} | reelSw=${tReel} | mom=${Math.round(
+        } | tel=${lastTelemetry ? "ok" : "wait"}\n` +
+        `url=${urlMatch.kind}${urlMatch.platform ? `(${urlMatch.platform})` : ""} | scroll15s=${tScroll} | reelSw=${tReel} | chat=${tChat} | mom=${Math.round(
           state.continuousScrollSeconds || 0
-        )}s | visit=${Math.round(state.pendingVisitActiveSec || 0)}s/${
-          config.recheckCommitSeconds
-        }s\n` +
-        `blocked=${blocked} | visits30m=${state.recentVisitTimestamps.length} | daily=${dailyInfo} | lock=${lockInfo}`;
+        )}s\n` +
+        `visits30m=${visits} (next +${nextSpike}) | dwell=${dwell}s/${commitSec}s (${scrollPx}/${commitPx}px) | daily=${dailyInfo} | lock=${lockInfo}`;
     }
   }
 
@@ -1338,6 +1347,68 @@ function initForcecodeWindow() {
     }
   }
 
+  function ensureTelemetryFrameInjected(browser) {
+    if (!browser) return;
+    const url = browser.currentURI?.spec || "";
+    const match = classifyUrl(url, config);
+    if (match.kind !== "feed") return;
+
+    const loader = browser.frameLoader;
+    if (!loader || injectedFrameLoaders.has(loader)) return;
+
+    try {
+      browser.messageManager?.loadFrameScript(TELEMETRY_FRAME_SCRIPT, false);
+      injectedFrameLoaders.add(loader);
+      debugLog("Injected telemetry frame", { platform: match.platform, host: match.hostname });
+    } catch (err) {
+      debugLog("Failed injecting telemetry frame", { error: err.message }, "error");
+    }
+  }
+
+  function consumeTelemetryForBrowser(browser, nowMs = Date.now()) {
+    if (!browser) return null;
+    const entry = browserTelemetry.get(browser);
+    if (!entry || nowMs - entry.ts > TELEMETRY_STALE_MS) {
+      return null;
+    }
+
+    const snapshot = {
+      scrollDeltaPx: entry.consumed ? 0 : entry.scrollDeltaPx,
+      recentScrollPx15s: entry.recentScrollPx15s,
+      reelSwitches60s: entry.reelSwitches60s,
+      isChatTyping: Boolean(entry.isChatTyping),
+      url: entry.url,
+      ts: entry.ts,
+    };
+    entry.scrollDeltaPx = 0;
+    entry.consumed = true;
+    return snapshot;
+  }
+
+  const telemetryListener = {
+    receiveMessage(message) {
+      if (message?.name !== TELEMETRY_MESSAGE) return;
+      const browser = message.target;
+      if (!browser) return;
+
+      const data = message.data || {};
+      const prev = browserTelemetry.get(browser);
+      const accumulatedDelta =
+        (prev && !prev.consumed ? Number(prev.scrollDeltaPx || 0) : 0) +
+        Number(data.scrollDeltaPx || 0);
+
+      browserTelemetry.set(browser, {
+        scrollDeltaPx: accumulatedDelta,
+        recentScrollPx15s: Number(data.recentScrollPx15s || 0),
+        reelSwitches60s: Number(data.reelSwitches60s || 0),
+        isChatTyping: Boolean(data.isChatTyping),
+        url: String(data.url || ""),
+        ts: Number(data.ts || Date.now()),
+        consumed: false,
+      });
+    },
+  };
+
   async function onTick() {
     if (!stateLoaded) return;
 
@@ -1347,8 +1418,9 @@ function initForcecodeWindow() {
 
     // Only the focused window (or most recent window when Zen is unfocused) advances the heat/cooldown ticker
     if (isFocusedWindow || (!Services.focus.activeWindow && isMostRecent)) {
-      const telemetry =
-        telemetryMod?.consumeTelemetryForBrowser?.(gBrowser?.selectedBrowser, nowMs) || null;
+      const selectedBrowser = gBrowser?.selectedBrowser;
+      ensureTelemetryFrameInjected(selectedBrowser);
+      const telemetry = consumeTelemetryForBrowser(selectedBrowser, nowMs);
       lastTelemetry = telemetry;
 
       const result = tickState(
@@ -1416,7 +1488,8 @@ function initForcecodeWindow() {
 
   // Event listeners & observers
   const progressListener = {
-    onLocationChange() {
+    onLocationChange(browser) {
+      ensureTelemetryFrameInjected(browser || gBrowser?.selectedBrowser);
       const url = getCurrentTabUrl();
       const match = classifyUrl(url, config);
       debugLog("Navigation", { kind: match.kind, platform: match.platform, mult: match.multiplier, host: match.hostname });
@@ -1467,6 +1540,7 @@ function initForcecodeWindow() {
   };
 
   function onTabSelect() {
+    ensureTelemetryFrameInjected(gBrowser?.selectedBrowser);
     const url = getCurrentTabUrl();
     const match = classifyUrl(url, config);
     debugLog("Tab selected", { kind: match.kind, platform: match.platform, host: match.hostname });
@@ -1489,7 +1563,8 @@ function initForcecodeWindow() {
       Services.prefs.removeObserver(PREF_BRANCH, prefObserver);
     } catch {}
     try {
-      telemetryMod?.unregisterTelemetryActor?.();
+      window.messageManager?.removeMessageListener(TELEMETRY_MESSAGE, telemetryListener);
+      window.messageManager?.broadcastAsyncMessage("Forcecode:StopTelemetry", {});
     } catch {}
     toolbarBtn?.remove();
     viewportLayer?.remove();
@@ -1505,14 +1580,11 @@ function initForcecodeWindow() {
     await loadStateFromDisk();
 
     try {
-      telemetryMod = ChromeUtils.importESModule(
-        "chrome://sine/content/forcecode/telemetry-parent.sys.mjs"
-      );
-      const actorOk = telemetryMod.registerTelemetryActor();
-      debugLog("Content telemetry actor", { registered: actorOk }, actorOk ? "event" : "error");
+      window.messageManager?.addMessageListener(TELEMETRY_MESSAGE, telemetryListener);
+      ensureTelemetryFrameInjected(gBrowser?.selectedBrowser);
+      debugLog("Content telemetry listener ready", { script: TELEMETRY_FRAME_SCRIPT }, "event");
     } catch (err) {
-      telemetryMod = null;
-      debugLog("Content telemetry unavailable (using URL fallback)", { error: err.message });
+      debugLog("Content telemetry listener error", { error: err.message }, "error");
     }
 
     syncDebugGlobal();

@@ -218,8 +218,16 @@ export function computeBehaviorProfile(urlMatch, telemetry, continuousScrollSeco
   }
 
   // Standard feed: if content telemetry is available and user barely scrolled (<150px in 15s),
-  // treat as slow reading or chatting in a floating popup (0.35x, does not advance trance momentum).
+  // treat as floating chat or slow reading (0.35x, does not advance trance momentum or re-check dwell).
   if (telemetry && Number.isFinite(telemetry.recentScrollPx15s)) {
+    if (telemetry.isChatTyping && telemetry.recentScrollPx15s < config.readingScrollThresholdPx) {
+      return {
+        behavior: "chatting",
+        label: "Chatting",
+        multiplier: HEAT_RATES.reading,
+        advancesMomentum: false,
+      };
+    }
     if (telemetry.recentScrollPx15s < config.readingScrollThresholdPx) {
       return {
         behavior: "reading",
@@ -352,8 +360,21 @@ export function tickState(prevState, sample, rawConfig = {}) {
       state.wasOnFeed = true;
     }
 
-    // Track dwell time & scroll distance for current visit before committing it as a re-check
-    if (!state.pendingVisitCommitted) {
+    // Compute live behavioral multiplier (chatting/reading 0.35x, quick rest 0.7x, scrolling 1.0x, trance 1.35x, reels 2.2x-3.0x)
+    const profile = computeBehaviorProfile(
+      urlMatch,
+      telemetry,
+      state.continuousScrollSeconds,
+      config
+    );
+    state.lastBehavior = {
+      behavior: profile.behavior,
+      label: profile.label,
+      multiplier: profile.multiplier,
+    };
+
+    // Only count re-check dwell when actually scrolling the feed or watching Reels (never when chatting/reading still at 0.35x)
+    if (!state.pendingVisitCommitted && profile.advancesMomentum) {
       state.pendingVisitActiveSec += deltaSec;
       state.pendingVisitScrollPx += Math.max(0, Number(telemetry?.scrollDeltaPx || 0));
 
@@ -372,19 +393,6 @@ export function tickState(prevState, sample, rawConfig = {}) {
         }
       }
     }
-
-    // Compute live behavioral multiplier (reading 0.35x, quick rest 0.7x, scrolling 1.0x, trance 1.35x, reels 2.2x-3.0x)
-    const profile = computeBehaviorProfile(
-      urlMatch,
-      telemetry,
-      state.continuousScrollSeconds,
-      config
-    );
-    state.lastBehavior = {
-      behavior: profile.behavior,
-      label: profile.label,
-      multiplier: profile.multiplier,
-    };
 
     if (profile.advancesMomentum) {
       state.continuousScrollSeconds += deltaSec;

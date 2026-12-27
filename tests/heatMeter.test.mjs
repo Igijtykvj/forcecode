@@ -37,11 +37,12 @@ test("starts in setup mode without handle, daily_gate when daily is unsolved", (
   assert.equal(getEffectiveMode(st, BASE_CONFIG, nowMs), "daily_gate");
 });
 
-test("not scrolling on facebook.com (floating chat / slow reading) heats at 0.35x and does not advance trance momentum", () => {
+test("not scrolling on facebook.com (floating chat / slow reading) heats at 0.35x, does not advance momentum, and commits 0 re-check visits", () => {
   let nowMs = Date.parse("2026-12-28T10:00:00");
   let state = makeActiveState(nowMs);
 
-  for (let i = 0; i < 60; i++) {
+  // Reading / still (not scrolling) for 25s
+  for (let i = 0; i < 25; i++) {
     nowMs += 1000;
     const res = tickState(
       state,
@@ -52,18 +53,92 @@ test("not scrolling on facebook.com (floating chat / slow reading) heats at 0.35
         windowHidden: false,
         idleTimeMs: 1000,
         url: "https://www.facebook.com/",
-        telemetry: { scrollDeltaPx: 0, recentScrollPx15s: 0, reelSwitches60s: 0 },
+        telemetry: { scrollDeltaPx: 0, recentScrollPx15s: 0, reelSwitches60s: 0, isChatTyping: false },
       },
       BASE_CONFIG
     );
     state = res.state;
     assert.equal(res.behaviorProfile.behavior, "reading");
     assert.equal(res.behaviorProfile.multiplier, 0.35);
+    assert.equal(res.events.includes("visit_committed"), false);
+    assert.equal(res.events.includes("recheck_spike"), false);
+  }
+  assert.equal(state.continuousScrollSeconds, 0);
+  assert.equal(state.pendingVisitActiveSec, 0);
+  assert.equal(state.recentVisitTimestamps.length, 0);
+
+  // Multiple 35s visits typing in a floating Messenger popup on facebook.com/ -> 0.35x chatting, 0 committed visits, 0 spikes
+  for (let visit = 0; visit < 4; visit++) {
+    nowMs += 20000;
+    state = tickState(
+      state,
+      {
+        nowMs,
+        deltaSec: 1,
+        windowFocused: true,
+        windowHidden: false,
+        idleTimeMs: 500,
+        url: "https://codeforces.com/",
+      },
+      BASE_CONFIG
+    ).state;
+    nowMs += 20000;
+
+    for (let i = 0; i < 35; i++) {
+      nowMs += 1000;
+      const res = tickState(
+        state,
+        {
+          nowMs,
+          deltaSec: 1,
+          windowFocused: true,
+          windowHidden: false,
+          idleTimeMs: 500,
+          url: "https://www.facebook.com/",
+          telemetry: { scrollDeltaPx: 0, recentScrollPx15s: 0, reelSwitches60s: 0, isChatTyping: true },
+        },
+        BASE_CONFIG
+      );
+      state = res.state;
+      assert.equal(res.behaviorProfile.behavior, "chatting");
+      assert.equal(res.behaviorProfile.multiplier, 0.35);
+      assert.equal(res.events.includes("visit_committed"), false);
+      assert.equal(res.events.includes("recheck_spike"), false);
+    }
   }
 
-  // 1 min at 0.35x of 10 heat/min = 3.5 heat, continuousScrollSeconds stays 0
-  assert.ok(Math.abs(state.heat - 3.5) < 0.01, `expected ~3.5 heat, got ${state.heat}`);
   assert.equal(state.continuousScrollSeconds, 0);
+  assert.equal(state.pendingVisitActiveSec, 0);
+  assert.equal(state.recentVisitTimestamps.length, 0);
+});
+
+test("dedicated DM pages (/messages) for 60s+ add 0 heat, commit 0 visits, and trigger 0 spikes", () => {
+  let nowMs = Date.parse("2026-12-28T10:00:00");
+  let state = makeActiveState(nowMs);
+
+  for (let i = 0; i < 65; i++) {
+    nowMs += 1000;
+    const res = tickState(
+      state,
+      {
+        nowMs,
+        deltaSec: 1,
+        windowFocused: true,
+        windowHidden: false,
+        idleTimeMs: 500,
+        url: "https://www.facebook.com/messages/t/123",
+      },
+      BASE_CONFIG
+    );
+    state = res.state;
+    assert.equal(res.isActivelyDoomscrolling, false);
+    assert.equal(res.events.includes("visit_committed"), false);
+    assert.equal(res.events.includes("recheck_spike"), false);
+  }
+
+  assert.equal(state.heat, 0);
+  assert.equal(state.continuousScrollSeconds, 0);
+  assert.equal(state.recentVisitTimestamps.length, 0);
 });
 
 test("session momentum ramps from 0.7x quick rest -> 1.0x scrolling -> 1.35x trance after 5m", () => {
