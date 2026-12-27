@@ -18,10 +18,12 @@
   let cleanedUp = false;
   let lastSentKey = "";
   let retryTimer = null;
+  const styledWindows = new WeakSet();
+  let lastStyledWin = null;
+  let cachedSheetUri = null;
 
-  const EMBED_STYLE_ID = "forcecode-embed-style";
   const EMBED_CSS = `
-    html, body, #body, #pageContent, .problem-statement, .ttypography {
+    :root, html, body, #body, #pageContent, .problem-statement, .ttypography {
       background: transparent !important;
       background-color: transparent !important;
       background-image: none !important;
@@ -66,7 +68,7 @@
       padding: 10px 12px !important;
     }
     @media (prefers-color-scheme: dark) {
-      html, body, #pageContent, .problem-statement, .ttypography,
+      :root, html, body, #pageContent, .problem-statement, .ttypography,
       .problem-statement .header, .problem-statement .section-title,
       mjx-container, .MathJax, .MathJax_Display {
         color: #f4f4f6 !important;
@@ -121,7 +123,7 @@
       }
     }
     @media (prefers-color-scheme: light) {
-      html, body, #pageContent, .problem-statement, .ttypography,
+      :root, html, body, #pageContent, .problem-statement, .ttypography,
       mjx-container, .MathJax, .MathJax_Display {
         color: #18181b !important;
       }
@@ -144,24 +146,70 @@
     }
   `;
 
-  function injectEmbedStyle(doc) {
+  function getSheetUri() {
+    if (cachedSheetUri) return cachedSheetUri;
     try {
-      if (!doc || !doc.documentElement) return;
+      const io =
+        typeof Services !== "undefined" && Services.io
+          ? Services.io
+          : (typeof Cc !== "undefined" ? Cc : Components.classes)[
+              "@mozilla.org/network/io-service;1"
+            ].getService(
+              (typeof Ci !== "undefined" ? Ci : Components.interfaces).nsIIOService
+            );
+      cachedSheetUri = io.newURI("data:text/css;charset=utf-8," + encodeURIComponent(EMBED_CSS));
+      return cachedSheetUri;
+    } catch {
+      return null;
+    }
+  }
+
+  function injectEmbedStyle(win, doc) {
+    try {
+      if (!win || !doc || !doc.documentElement) return false;
       // Only style actual Codeforces content pages; never hide Cloudflare challenge widgets
-      if (!doc.querySelector("#pageContent") && !doc.querySelector(".problem-statement")) return;
-      if (doc.getElementById(EMBED_STYLE_ID)) return;
-      const style = doc.createElement("style");
-      style.id = EMBED_STYLE_ID;
-      style.textContent = EMBED_CSS;
-      (doc.head || doc.documentElement).appendChild(style);
-    } catch {}
+      if (!doc.querySelector("#pageContent") && !doc.querySelector(".problem-statement")) {
+        return false;
+      }
+      if (styledWindows.has(win)) return true;
+
+      const sheetUri = getSheetUri();
+      const wu = win.windowUtils;
+      if (sheetUri && wu && typeof wu.loadSheet === "function") {
+        wu.loadSheet(sheetUri, wu.USER_SHEET);
+        styledWindows.add(win);
+        lastStyledWin = win;
+        try {
+          sendAsyncMessage("Forcecode:CaptureDebug", {
+            event: "sheet_loaded",
+            url: String(win.location?.href || ""),
+          });
+        } catch {}
+        return true;
+      }
+    } catch (err) {
+      try {
+        sendAsyncMessage("Forcecode:CaptureDebug", {
+          event: "sheet_error",
+          error: err?.message || String(err),
+        });
+      } catch {}
+    }
+    return false;
   }
 
   function removeEmbedStyle() {
     try {
-      const win = getWin();
-      win?.document?.getElementById(EMBED_STYLE_ID)?.remove();
+      const win = lastStyledWin || getWin();
+      if (!win) return;
+      if (typeof Components !== "undefined" && Components.utils?.isDeadWrapper?.(win)) return;
+      const sheetUri = getSheetUri();
+      const wu = win.windowUtils;
+      if (sheetUri && wu && typeof wu.removeSheet === "function") {
+        wu.removeSheet(sheetUri, wu.USER_SHEET);
+      }
     } catch {}
+    lastStyledWin = null;
   }
 
   function getWin() {
@@ -201,7 +249,7 @@
     const doc = win.document;
     if (!doc || !doc.documentElement) return false;
 
-    injectEmbedStyle(doc);
+    const styled = injectEmbedStyle(win, doc);
 
     const statementEl = doc.querySelector(".problem-statement");
     if (!statementEl) return false;
@@ -217,6 +265,7 @@
       sendAsyncMessage("Forcecode:ProblemHtml", {
         url: href,
         html,
+        styled,
       });
     } catch {}
     return true;

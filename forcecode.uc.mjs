@@ -3281,6 +3281,7 @@
   const TELEMETRY_STALE_MS = 5000;
   const CF_CAPTURE_FRAME_SCRIPT = "chrome://sine/content/forcecode/cf-capture-frame.js";
   const CF_PROBLEM_HTML_MESSAGE = "Forcecode:ProblemHtml";
+  const CF_CAPTURE_DEBUG_MESSAGE = "Forcecode:CaptureDebug";
   const CF_STOP_CAPTURE_MESSAGE = "Forcecode:StopCapture";
 
   function initForcecodeWindow() {
@@ -3794,11 +3795,10 @@
     }
 
     function attachCfCaptureScript(browser) {
-      if (!browser) return;
+      if (!browser || !browser.messageManager) return;
       try {
-        // allowDelayedLoad=true ensures cf-capture-frame.js loads across the initial Fission
-        // about:blank -> webIsolated=https://codeforces.com remoteness switch.
-        browser.messageManager?.loadFrameScript(CF_CAPTURE_FRAME_SCRIPT, true);
+        browser.messageManager.loadFrameScript(CF_CAPTURE_FRAME_SCRIPT, false);
+        debugLog("Loaded cf-capture-frame.js into embedded browser");
       } catch (err) {
         debugLog("Failed loading cf-capture-frame.js", { error: err?.message }, "error");
       }
@@ -3826,6 +3826,13 @@
         browser.setAttribute("transparent", "true");
         browser.setAttribute("flex", "1");
         browser.className = "fc-embedded-browser";
+        // Re-attach cf-capture-frame.js whenever Gecko recreates the frameLoader across a
+        // Fission remoteness switch (e.g. initial about:blank -> webIsolated=https://codeforces.com).
+        browser.addEventListener("XULFrameLoaderCreated", () => {
+          if (browser === embeddedBrowserEl) {
+            attachCfCaptureScript(browser);
+          }
+        });
         overlayBrowserWrapEl.appendChild(browser);
         embeddedBrowserEl = browser;
         embeddedBrowserProblemKey = key;
@@ -3870,6 +3877,10 @@
 
     const cfCaptureListener = {
       receiveMessage(message) {
+        if (message?.name === CF_CAPTURE_DEBUG_MESSAGE) {
+          debugLog("CF embed frame", message.data || {});
+          return;
+        }
         if (message?.name !== CF_PROBLEM_HTML_MESSAGE) return;
         if (embeddedBrowserEl && message.target && message.target !== embeddedBrowserEl) {
           return;
@@ -3891,6 +3902,7 @@
             debugLog("Captured CF statement from embedded browser", {
               key,
               samples: statement.samples.length,
+              styled: Boolean(message.data?.styled),
             });
           }
         } catch (err) {
@@ -5311,6 +5323,7 @@
       try {
         window.messageManager?.removeMessageListener(TELEMETRY_MESSAGE, telemetryListener);
         window.messageManager?.removeMessageListener(CF_PROBLEM_HTML_MESSAGE, cfCaptureListener);
+        window.messageManager?.removeMessageListener(CF_CAPTURE_DEBUG_MESSAGE, cfCaptureListener);
         window.messageManager?.broadcastAsyncMessage("Forcecode:StopTelemetry", {});
         window.messageManager?.broadcastAsyncMessage(CF_STOP_CAPTURE_MESSAGE, {});
       } catch {}
@@ -5330,6 +5343,7 @@
       try {
         window.messageManager?.addMessageListener(TELEMETRY_MESSAGE, telemetryListener);
         window.messageManager?.addMessageListener(CF_PROBLEM_HTML_MESSAGE, cfCaptureListener);
+        window.messageManager?.addMessageListener(CF_CAPTURE_DEBUG_MESSAGE, cfCaptureListener);
         ensureTelemetryFrameInjected(gBrowser?.selectedBrowser);
         debugLog("Content telemetry listener ready", { script: TELEMETRY_FRAME_SCRIPT }, "event");
       } catch (err) {
