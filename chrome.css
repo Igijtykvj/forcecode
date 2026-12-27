@@ -462,3 +462,92 @@
   background: rgba(12, 74, 110, 0.75);
   border-color: rgba(125, 211, 252, 0.65);
 }
+
+/* Open-by-default floating Debug Panel with live log (above overlay & modal) */
+#forcecode-debug-dock {
+  position: absolute;
+  left: 14px;
+  bottom: 14px;
+  z-index: 4;
+  width: 410px;
+  max-width: calc(100% - 28px);
+  display: none;
+  flex-direction: column;
+  border-radius: 12px;
+  background: rgba(11, 15, 24, 0.95);
+  border: 1px solid rgba(56, 189, 248, 0.5);
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.65);
+  backdrop-filter: blur(12px);
+  pointer-events: auto;
+  overflow: hidden;
+}
+
+#forcecode-debug-dock[data-visible="true"] {
+  display: flex;
+}
+
+.fc-debug-dock-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  background: rgba(14, 116, 144, 0.25);
+  border-bottom: 1px solid rgba(56, 189, 248, 0.25);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #7dd3fc;
+}
+
+.fc-debug-dock-body {
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+#forcecode-debug-dock[data-collapsed="true"] .fc-debug-dock-body {
+  display: none;
+}
+
+.fc-debug-telemetry {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.45;
+  color: #cbd5e1;
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 8px;
+  padding: 6px 8px;
+  word-break: break-all;
+}
+
+.fc-debug-log {
+  height: 155px;
+  overflow-y: auto;
+  background: #070a10;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 8px;
+  padding: 6px 8px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10.5px;
+  line-height: 1.4;
+  color: #93c5fd;
+  user-select: text;
+}
+
+.fc-debug-log-line {
+  white-space: pre-wrap;
+  word-break: break-word;
+  padding: 1px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.03);
+}
+
+.fc-debug-log-line[data-level="error"] {
+  color: #fca5a5;
+}
+
+.fc-debug-log-line[data-level="event"] {
+  color: #86efac;
+}

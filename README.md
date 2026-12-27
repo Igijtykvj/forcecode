@@ -18,7 +18,7 @@ Once today's Daily Problem is solved, social feeds unlock under a heat meter des
 - **High-Hook Multiplier (`1.5×`)**: Reels, Watch, and Explore feeds (`/reel`, `/reels`, `/watch`, `/explore`, `/i/trends`) build heat 1.5× faster.
 - **Compulsive Re-Check Penalty**: Returning to a social feed after `>= 15s` away counts as a visit in a rolling `30 min` window. Starting on your **4th visit**, each re-check adds an immediate **`+8` heat** spike.
 - **DM Exemptions (`0×`)**: `/messages`, `/messenger`, and `/direct` never add heat.
-- **Compact-Mode-Safe Warnings**: A floating pill appears at `60–84%` heat and a slim warning bar appears at `85–99%` inside the viewport (visible even in Zen Compact Mode). Press **`Alt+Shift+C`** anytime to open the Forcecode panel.
+- **Compact-Mode-Safe Warnings**: A floating pill appears at `60–84%` heat and a slim warning bar appears at `85–99%` inside the viewport (visible even in Zen Compact Mode). Click the `CF` toolbar pill (or the Debug Panel's **Modal** button) anytime to open the Forcecode panel.
 
 ### 3. Hard Focus Mode (`100%` Heat)
 - Crossing `100%` heat enters **Hard Focus Mode**, blocking the **entire browser** except `codeforces.com` (plus any custom domains you add in Sine preferences) until you solve the assigned lock problem (default **`1600–2000`**, **1 free reroll**).
@@ -77,7 +77,7 @@ npm test
 
 ### Debug Tools (Quick Testing in Zen Browser)
 When built with `npm run build:debug` (or when **Enable Debug Tools** is checked in Sine → Forcecode preferences):
-- Press **`Alt+Shift+C`** (or view any lock overlay) to use one-click controls: **`+25% Heat`**, **`Trigger Lock`**, **`Mock Daily AC`**, **`Mock Lock AC`**, **`Sim Idle (40s)`**, **`Reset State`**, and **`[DEBUG] Set Test Handle (tourist)`**.
-- **Emergency Pause** uses a **3-second** countdown (instead of 60s) and includes an **`Auto-Fill Phrase`** button.
-- Open Zen's Browser Console (**`Ctrl+Shift+J`**) to view `[Forcecode DEBUG]` logs or call `window.ForcecodeDebug` (`getState()`, `addHeat(25)`, `triggerLock()`, `mockDailyAC()`, `mockLockAC()`, `setMockIdleMs(40000)`, `resetState()`).
+- A floating **Forcecode Debug Panel opens automatically by default** in the bottom-left corner of the viewport (stays visible above lock overlays and works in Zen Compact Mode—no keyboard shortcuts needed, collapsible with `−`/`+`).
+- Includes live telemetry (`mode`, `heat%`, `OS idle`, `focus`, `url match`, `daily`, `lock`), a **built-in scrollable live log viewer** (`Clear Log`), and one-click controls: **`Set Handle (tourist)`**, **`+25% Heat`**, **`Trigger Lock`**, **`Mock Daily AC`**, **`Mock Lock AC`**, **`Sim Idle (40s)`**, **`Modal`**, and **`Reset State`**.
+- **Emergency Pause** uses a **3-second** countdown (instead of 60s) with an **`Auto-Fill Phrase`** button.
 - Run `npm run build` before normal daily use to strip the always-on debug flag.

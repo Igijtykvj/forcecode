@@ -74,6 +74,26 @@ function initForcecodeWindow() {
 
   // Debug testing state (active only in debug build or when forcecode.debug.enabled = true)
   let debugMockIdleMs = null;
+  let debugDockCollapsed = false; // Open by default in debug mode
+  const debugLogs = [];
+  const MAX_DEBUG_LOGS = 80;
+  let lastLoggedTickSignature = "";
+
+  // DOM references
+  let toolbarBtn = null;
+  let viewportLayer = null;
+  let warningBar = null;
+  let warningText = null;
+  let warningActionBtn = null;
+  let heatPill = null;
+  let overlayEl = null;
+  let modalEl = null;
+  let debugDockEl = null;
+  let debugTelemetryEl = null;
+  let debugLogEl = null;
+  let debugIdleToggleBtn = null;
+  let debugHandleBtn = null;
+  let debugCollapseBtn = null;
 
   function isDebugActive() {
     return Boolean(
@@ -86,21 +106,44 @@ function initForcecodeWindow() {
     return isDebugActive() ? 3 : EMERGENCY_WAIT_SECONDS;
   }
 
-  function debugLog(...args) {
-    if (isDebugActive()) {
-      console.log("[Forcecode DEBUG]", ...args);
+  function appendDebugLogNode(entry) {
+    if (!debugLogEl) return;
+    const line = el("div", "fc-debug-log-line", `[${entry.time}] ${entry.text}`);
+    if (entry.level) line.dataset.level = entry.level;
+    debugLogEl.appendChild(line);
+    while (debugLogEl.childElementCount > MAX_DEBUG_LOGS) {
+      debugLogEl.removeChild(debugLogEl.firstChild);
     }
+    debugLogEl.scrollTop = debugLogEl.scrollHeight;
   }
 
-  // DOM references
-  let toolbarBtn = null;
-  let viewportLayer = null;
-  let warningBar = null;
-  let warningText = null;
-  let warningActionBtn = null;
-  let heatPill = null;
-  let overlayEl = null;
-  let modalEl = null;
+  function debugLog(message, data, level = "") {
+    if (!isDebugActive()) return;
+    const now = new Date();
+    const time = [now.getHours(), now.getMinutes(), now.getSeconds()]
+      .map((n) => String(n).padStart(2, "0"))
+      .join(":");
+    let suffix = "";
+    if (data !== undefined) {
+      try {
+        suffix = " " + JSON.stringify(data);
+      } catch {
+        suffix = " " + String(data);
+      }
+    }
+    const text = `${message}${suffix}`;
+    const entry = { time, text, level };
+    debugLogs.push(entry);
+    if (debugLogs.length > MAX_DEBUG_LOGS) {
+      debugLogs.shift();
+    }
+    appendDebugLogNode(entry);
+    if (level === "error") {
+      console.error("[Forcecode DEBUG]", message, data ?? "");
+    } else {
+      console.log("[Forcecode DEBUG]", message, data ?? "");
+    }
+  }
 
   function el(tag, className, textContent) {
     const node = document.createElementNS(XHTML_NS, tag);
@@ -258,6 +301,7 @@ function initForcecodeWindow() {
     if (!needsDaily && !needsLock) return;
 
     isAssigningProblem = true;
+    debugLog("Assigning required CF problem(s)", { needsDaily, needsLock, handle: config.handle });
     try {
       const cache = await loadOrFetchCfCache(false);
       const solvedSet = new Set(cache.solvedKeys || []);
@@ -280,6 +324,7 @@ function initForcecodeWindow() {
             },
           };
           changed = true;
+          debugLog("Assigned Daily Problem", { key: problemKey(picked), rating: picked.rating }, "event");
         }
       }
 
@@ -305,6 +350,7 @@ function initForcecodeWindow() {
             },
           };
           changed = true;
+          debugLog("Assigned Lock Problem", { key: problemKey(picked), rating: picked.rating }, "event");
         }
       }
 
@@ -314,6 +360,7 @@ function initForcecodeWindow() {
         renderAll(true);
       }
     } catch (err) {
+      debugLog("CF problem assignment failed", { error: err.message }, "error");
       statusFeedback = {
         text: `Codeforces fetch failed: ${err.message}. Click Retry.`,
         tone: "error",
@@ -489,7 +536,7 @@ function initForcecodeWindow() {
     if (navTarget && !document.getElementById("forcecode-toolbar-btn")) {
       toolbarBtn = el("button", "", "CF");
       toolbarBtn.id = "forcecode-toolbar-btn";
-      toolbarBtn.setAttribute("title", "Forcecode status & Daily Problem (Alt+Shift+C)");
+      toolbarBtn.setAttribute("title", "Forcecode status & Daily Problem");
       toolbarBtn.addEventListener("click", () => {
         modalOpen = !modalOpen;
         renderModal();
@@ -546,6 +593,89 @@ function initForcecodeWindow() {
       viewportLayer.appendChild(heatPill);
       viewportLayer.appendChild(overlayEl);
       viewportLayer.appendChild(modalEl);
+
+      // Persistent open-by-default floating Debug Panel with live log
+      debugDockEl = el("div");
+      debugDockEl.id = "forcecode-debug-dock";
+      debugDockEl.dataset.collapsed = String(debugDockCollapsed);
+
+      const dockBar = el("div", "fc-debug-dock-bar");
+      dockBar.appendChild(
+        el(
+          "span",
+          "",
+          typeof __FORCECODE_DEBUG_BUILD__ !== "undefined" && __FORCECODE_DEBUG_BUILD__
+            ? "FORCECODE DEBUG BUILD"
+            : "FORCECODE DEBUG"
+        )
+      );
+
+      const barBtns = el("div", "fc-debug-actions");
+      const openModalBtn = el("button", "fc-btn fc-btn-debug", "Modal");
+      openModalBtn.addEventListener("click", () => {
+        modalOpen = !modalOpen;
+        renderModal();
+      });
+      barBtns.appendChild(openModalBtn);
+
+      const clearLogBtn = el("button", "fc-btn fc-btn-debug", "Clear Log");
+      clearLogBtn.addEventListener("click", () => {
+        debugLogs.length = 0;
+        if (debugLogEl) debugLogEl.replaceChildren();
+      });
+      barBtns.appendChild(clearLogBtn);
+
+      debugCollapseBtn = el("button", "fc-btn fc-btn-debug", debugDockCollapsed ? "+" : "−");
+      debugCollapseBtn.addEventListener("click", () => {
+        debugDockCollapsed = !debugDockCollapsed;
+        debugDockEl.dataset.collapsed = String(debugDockCollapsed);
+        debugCollapseBtn.textContent = debugDockCollapsed ? "+" : "−";
+      });
+      barBtns.appendChild(debugCollapseBtn);
+      dockBar.appendChild(barBtns);
+      debugDockEl.appendChild(dockBar);
+
+      const dockBody = el("div", "fc-debug-dock-body");
+      debugTelemetryEl = el("div", "fc-debug-telemetry", "Initializing...");
+      dockBody.appendChild(debugTelemetryEl);
+
+      const actionRow = el("div", "fc-debug-actions");
+      const addDockBtn = (label, onClick) => {
+        const b = el("button", "fc-btn fc-btn-debug", label);
+        b.addEventListener("click", onClick);
+        actionRow.appendChild(b);
+        return b;
+      };
+
+      debugHandleBtn = addDockBtn("Set Handle (tourist)", () => {
+        try {
+          Services.prefs.setStringPref("forcecode.cf.handle", "tourist");
+        } catch {}
+        config = readPreferences();
+        debugLog("Set test handle", { handle: config.handle }, "event");
+        ensureRequiredProblemsAssigned();
+        renderAll(true);
+      });
+      addDockBtn("+25% Heat", () => debugAddHeat(25));
+      addDockBtn("Trigger Lock", () => debugTriggerLock());
+      addDockBtn("Mock Daily AC", () => debugMockDailyAC());
+      addDockBtn("Mock Lock AC", () => debugMockLockAC());
+      debugIdleToggleBtn = addDockBtn("Sim Idle (40s)", () => {
+        debugMockIdleMs = debugMockIdleMs != null ? null : 40_000;
+        debugLog("Toggled mock idle", { debugMockIdleMs }, "event");
+        renderAll(true);
+      });
+      addDockBtn("Reset State", () => debugResetState());
+      dockBody.appendChild(actionRow);
+
+      debugLogEl = el("div", "fc-debug-log");
+      for (const existing of debugLogs) {
+        appendDebugLogNode(existing);
+      }
+      dockBody.appendChild(debugLogEl);
+      debugDockEl.appendChild(dockBody);
+      viewportLayer.appendChild(debugDockEl);
+
       viewportHost.appendChild(viewportLayer);
     }
   }
@@ -715,49 +845,6 @@ function initForcecodeWindow() {
     await saveStateToDisk(true);
     await ensureRequiredProblemsAssigned();
     renderAll(true);
-  }
-
-  function buildDebugPanel() {
-    const box = el("div", "fc-debug-box");
-    const hdr = el("div", "fc-debug-header");
-    hdr.appendChild(
-      el(
-        "span",
-        "",
-        typeof __FORCECODE_DEBUG_BUILD__ !== "undefined" && __FORCECODE_DEBUG_BUILD__
-          ? "Debug Build Tools"
-          : "Debug Mode Tools"
-      )
-    );
-    hdr.appendChild(
-      el(
-        "span",
-        "",
-        debugMockIdleMs != null ? `Mock Idle: ${Math.round(debugMockIdleMs / 1000)}s` : "Live Idle"
-      )
-    );
-    box.appendChild(hdr);
-
-    const row = el("div", "fc-debug-actions");
-    const addBtn = (label, onClick) => {
-      const b = el("button", "fc-btn fc-btn-debug", label);
-      b.addEventListener("click", onClick);
-      row.appendChild(b);
-    };
-
-    addBtn("+25% Heat", () => debugAddHeat(25));
-    addBtn("Trigger Lock", () => debugTriggerLock());
-    addBtn("Mock Daily AC", () => debugMockDailyAC());
-    addBtn("Mock Lock AC", () => debugMockLockAC());
-    addBtn(debugMockIdleMs != null ? "Real Idle" : "Sim Idle (40s)", () => {
-      debugMockIdleMs = debugMockIdleMs != null ? null : 40_000;
-      debugLog("setMockIdleMs", debugMockIdleMs);
-      renderAll(true);
-    });
-    addBtn("Reset State", () => debugResetState());
-
-    box.appendChild(row);
-    return box;
   }
 
   function renderOverlay(mode, blocked, forceRebuild = false) {
@@ -956,10 +1043,6 @@ function initForcecodeWindow() {
       card.appendChild(emBox);
     }
 
-    if (isDebugActive()) {
-      card.appendChild(buildDebugPanel());
-    }
-
     overlayEl.appendChild(card);
     updateEmergencyCountdownInPlace(Date.now());
   }
@@ -980,7 +1063,7 @@ function initForcecodeWindow() {
 
     const header = el("div", "fc-card-header");
     header.appendChild(el("h2", "fc-title", "Forcecode"));
-    const closeBtn = el("button", "fc-btn fc-btn-ghost", "Close (Esc)");
+    const closeBtn = el("button", "fc-btn fc-btn-ghost", "Close");
     closeBtn.addEventListener("click", () => {
       modalOpen = false;
       renderModal();
@@ -1125,11 +1208,39 @@ function initForcecodeWindow() {
       card.appendChild(msg);
     }
 
-    if (isDebugActive()) {
-      card.appendChild(buildDebugPanel());
-    }
-
     modalEl.appendChild(card);
+  }
+
+  function renderDebugDock(mode, urlMatch, blocked) {
+    if (!debugDockEl) return;
+    const active = isDebugActive();
+    debugDockEl.dataset.visible = String(active);
+    if (!active) return;
+
+    if (debugIdleToggleBtn) {
+      debugIdleToggleBtn.textContent =
+        debugMockIdleMs != null ? "Use Real Idle" : "Sim Idle (40s)";
+    }
+    if (debugHandleBtn) {
+      debugHandleBtn.style.display = config.handle ? "none" : "";
+    }
+    if (debugTelemetryEl) {
+      const idleSec = Math.floor(getIdleTimeMs() / 1000);
+      const focused = Services.focus.activeWindow === window;
+      const dailyInfo = state.daily.completed
+        ? `solved (🔥${state.daily.currentStreak})`
+        : state.daily.problem
+        ? problemKey(state.daily.problem)
+        : "unassigned";
+      const lockInfo = state.lock.active
+        ? problemKey(state.lock.problem) || "assigning"
+        : "off";
+      debugTelemetryEl.textContent =
+        `mode=${mode} | heat=${state.heat.toFixed(1)}% | idle=${idleSec}s/${config.idleSeconds}s${
+          debugMockIdleMs != null ? " [SIM]" : ""
+        } | focus=${focused}\n` +
+        `url=${urlMatch.kind}${urlMatch.platform ? `(${urlMatch.platform},${urlMatch.multiplier}x)` : ""} | blocked=${blocked} | daily=${dailyInfo} | lock=${lockInfo}`;
+    }
   }
 
   function updateModalMetricsInPlace(mode) {
@@ -1154,6 +1265,7 @@ function initForcecodeWindow() {
 
     renderToolbarAndHud(mode, urlMatch, nowMs);
     renderOverlay(mode, blocked, forceOverlay);
+    renderDebugDock(mode, urlMatch, blocked);
     if (modalOpen) {
       if (forceOverlay) {
         renderModal();
@@ -1187,6 +1299,21 @@ function initForcecodeWindow() {
 
       state = result.state;
 
+      if (result.events.length > 0) {
+        debugLog("Events", { events: result.events, mode: result.mode, heat: Number(state.heat.toFixed(1)) }, "event");
+      } else {
+        const tickSig = `${result.mode}|${result.isActivelyDoomscrolling}|${Math.floor(state.heat / 5)}`;
+        if (tickSig !== lastLoggedTickSignature) {
+          lastLoggedTickSignature = tickSig;
+          debugLog("Tick state", {
+            mode: result.mode,
+            active: result.isActivelyDoomscrolling,
+            heat: Number(state.heat.toFixed(1)),
+            idleSec: Math.floor(getIdleTimeMs() / 1000),
+          });
+        }
+      }
+
       const significantEvent =
         result.events.includes("lock_triggered") ||
         result.events.includes("daily_rollover") ||
@@ -1210,6 +1337,9 @@ function initForcecodeWindow() {
   // Event listeners & observers
   const progressListener = {
     onLocationChange() {
+      const url = getCurrentTabUrl();
+      const match = classifyUrl(url, config);
+      debugLog("Navigation", { kind: match.kind, platform: match.platform, mult: match.multiplier, host: match.hostname });
       renderAll(false);
     },
   };
@@ -1227,6 +1357,7 @@ function initForcecodeWindow() {
       window.ForcecodeDebug = {
         getState: () => structuredClone(state),
         getConfig: () => structuredClone(config),
+        getLogs: () => [...debugLogs],
         getCurrentUrl: getCurrentTabUrl,
         classifyCurrentUrl: () => classifyUrl(getCurrentTabUrl(), config),
         addHeat: debugAddHeat,
@@ -1255,18 +1386,10 @@ function initForcecodeWindow() {
   };
 
   function onTabSelect() {
+    const url = getCurrentTabUrl();
+    const match = classifyUrl(url, config);
+    debugLog("Tab selected", { kind: match.kind, platform: match.platform, host: match.hostname });
     renderAll(false);
-  }
-
-  function onKeyDown(ev) {
-    if (ev.altKey && ev.shiftKey && ev.code === "KeyC") {
-      ev.preventDefault();
-      modalOpen = !modalOpen;
-      renderModal();
-    } else if (ev.key === "Escape" && modalOpen) {
-      modalOpen = false;
-      renderModal();
-    }
   }
 
   let tickTimer = null;
@@ -1281,7 +1404,6 @@ function initForcecodeWindow() {
       Services.obs.removeObserver(stateObserver, OBS_TOPIC);
       Services.prefs.removeObserver(PREF_BRANCH, prefObserver);
     } catch {}
-    window.removeEventListener("keydown", onKeyDown);
     if (window.ForcecodeDebug) {
       delete window.ForcecodeDebug;
     }
@@ -1291,17 +1413,20 @@ function initForcecodeWindow() {
     mountChromeUI();
     await loadStateFromDisk();
     syncDebugGlobal();
-    debugLog("Booted Forcecode", {
-      debugBuild: typeof __FORCECODE_DEBUG_BUILD__ !== "undefined" && __FORCECODE_DEBUG_BUILD__,
-      handle: config.handle,
-      mode: getEffectiveMode(state, config, Date.now()),
-    });
+    debugLog(
+      "Booted Forcecode",
+      {
+        debugBuild: typeof __FORCECODE_DEBUG_BUILD__ !== "undefined" && __FORCECODE_DEBUG_BUILD__,
+        handle: config.handle || "(unset)",
+        mode: getEffectiveMode(state, config, Date.now()),
+      },
+      "event"
+    );
 
     gBrowser?.addTabsProgressListener(progressListener);
     gBrowser?.tabContainer?.addEventListener("TabSelect", onTabSelect);
     Services.obs.addObserver(stateObserver, OBS_TOPIC);
     Services.prefs.addObserver(PREF_BRANCH, prefObserver);
-    window.addEventListener("keydown", onKeyDown);
     window.addEventListener("unload", cleanup, { once: true });
 
     await ensureRequiredProblemsAssigned();
