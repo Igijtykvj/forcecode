@@ -834,7 +834,9 @@
 
     let idleService = null;
     try {
-      idleService = Cc["@mozilla.org/widget/useridleservice;1"].getService(Ci.nsIUserIdleService);
+      const _Cc = globalThis.Cc ?? Components.classes;
+      const _Ci = globalThis.Ci ?? Components.interfaces;
+      idleService = _Cc["@mozilla.org/widget/useridleservice;1"].getService(_Ci.nsIUserIdleService);
     } catch {
       idleService = null;
     }
@@ -1167,10 +1169,15 @@
             return;
           }
         }
-        const newTab = gBrowser.addTrustedTab(url);
-        gBrowser.selectedTab = newTab;
+        if (typeof gBrowser.addTrustedTab === "function") {
+          gBrowser.selectedTab = gBrowser.addTrustedTab(url);
+        } else {
+          gBrowser.selectedTab = gBrowser.addTab(url, {
+            triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal(),
+          });
+        }
       } catch (err) {
-        console.error("[Forcecode] Could not open problem tab:", err);
+        debugLog("Could not open problem tab", { error: err.message }, "error");
       }
     }
 
@@ -1314,11 +1321,16 @@
     }
 
     function mountChromeUI() {
+      // Remove any orphaned elements from a previous hot-reload
+      document.getElementById("forcecode-toolbar-btn")?.remove();
+      document.getElementById("forcecode-viewport-layer")?.remove();
+      document.getElementById("forcecode-debug-dock")?.remove();
+
       // 1. Toolbar button inside Zen/Firefox navbar (gracefully degrades in Compact Mode)
       const navTarget =
         document.getElementById("nav-bar-customization-target") ||
         document.getElementById("nav-bar");
-      if (navTarget && !document.getElementById("forcecode-toolbar-btn")) {
+      if (navTarget) {
         toolbarBtn = el("button", "", "CF");
         toolbarBtn.id = "forcecode-toolbar-btn";
         toolbarBtn.setAttribute("title", "Forcecode status & Daily Problem");
@@ -1329,13 +1341,15 @@
         navTarget.appendChild(toolbarBtn);
       }
 
-      // 2. Viewport-scoped layer inside #tabbrowser-tabbox (covers only webpage viewport)
+      // 2. Viewport-scoped layer inside Zen/Firefox content container (covers only webpage viewport)
       const viewportHost =
         document.getElementById("tabbrowser-tabbox") ||
+        document.getElementById("zen-appcontent-wrapper") ||
         document.getElementById("appcontent") ||
+        document.getElementById("browser") ||
         document.documentElement;
 
-      if (viewportHost && !document.getElementById("forcecode-viewport-layer")) {
+      if (viewportHost) {
         viewportLayer = el("div");
         viewportLayer.id = "forcecode-viewport-layer";
 
@@ -1459,7 +1473,10 @@
         }
         dockBody.appendChild(debugLogEl);
         debugDockEl.appendChild(dockBody);
-        viewportLayer.appendChild(debugDockEl);
+
+        // Mount Debug Dock directly on #browser / documentElement with position: fixed so no Zen container clips it
+        const dockHost = document.getElementById("browser") || document.documentElement;
+        dockHost.appendChild(debugDockEl);
 
         viewportHost.appendChild(viewportLayer);
       }
@@ -2180,7 +2197,10 @@
     let tickTimer = null;
 
     function cleanup() {
-      if (tickTimer) clearInterval(tickTimer);
+      if (tickTimer) {
+        clearInterval(tickTimer);
+        tickTimer = null;
+      }
       try {
         gBrowser?.removeTabsProgressListener(progressListener);
         gBrowser?.tabContainer?.removeEventListener("TabSelect", onTabSelect);
@@ -2189,9 +2209,13 @@
         Services.obs.removeObserver(stateObserver, OBS_TOPIC);
         Services.prefs.removeObserver(PREF_BRANCH, prefObserver);
       } catch {}
+      toolbarBtn?.remove();
+      viewportLayer?.remove();
+      debugDockEl?.remove();
       if (window.ForcecodeDebug) {
         delete window.ForcecodeDebug;
       }
+      delete window.__FORCECODE_INITIALIZED__;
     }
 
     async function boot() {
@@ -2212,20 +2236,29 @@
       gBrowser?.tabContainer?.addEventListener("TabSelect", onTabSelect);
       Services.obs.addObserver(stateObserver, OBS_TOPIC);
       Services.prefs.addObserver(PREF_BRANCH, prefObserver);
-      window.addEventListener("unload", cleanup, { once: true });
+
+      if (typeof window.addUnloadListener === "function") {
+        window.addUnloadListener(() => cleanup());
+      } else {
+        window.addEventListener("unload", cleanup, { once: true });
+      }
 
       await ensureRequiredProblemsAssigned();
       renderAll(true);
 
       tickTimer = window.setInterval(() => {
-        onTick().catch((err) => console.error("[Forcecode] Tick error:", err));
+        onTick().catch((err) => debugLog("Tick error", { error: err.message }, "error"));
       }, 1000);
     }
 
-    if (document.readyState === "complete") {
-      boot();
+    const start = () => {
+      boot().catch((err) => console.error("[Forcecode] Boot error:", err));
+    };
+
+    if (document.readyState === "complete" || document.readyState === "interactive") {
+      start();
     } else {
-      window.addEventListener("load", () => boot(), { once: true });
+      window.addEventListener("load", start, { once: true });
     }
   }
 

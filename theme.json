@@ -2,17 +2,28 @@
   "id": "forcecode",
   "name": "Forcecode",
   "description": "Activity-gated doomscroll heat meter (X, Facebook, Instagram, Threads), Daily Codeforces Problem social gate, and Hard Focus Mode.",
-  "author": "Forcecode",
-  "version": "0.1.0",
+  "author": "Igijtykvj",
+  "version": "0.1.1",
+  "createdAt": "2026-12-28",
+  "updatedAt": "2026-12-28T04:05:00Z",
+  "homepage": "https://github.com/Igijtykvj/forcecode",
+  "readme": "https://raw.githubusercontent.com/Igijtykvj/forcecode/main/README.md",
+  "js": true,
+  "supportsUnload": true,
   "style": {
     "chrome": "chrome.css"
   },
+  "preferences": "preferences.json",
   "scripts": {
     "forcecode.uc.mjs": {
       "include": [
         "chrome://browser/content/browser.xhtml"
-      ]
+      ],
+      "loadOrder": 1
     }
   },
-  "preferences": "preferences.json"
+  "fork": [
+    "zen",
+    "firefox"
+  ]
 }

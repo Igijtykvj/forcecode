@@ -96,7 +96,7 @@
 /* Compact-Mode-safe floating heat pill (60-84% heat) */
 #forcecode-heat-pill {
   position: absolute;
-  right: 16px;
+  left: 16px;
   bottom: 16px;
   display: none;
   align-items: center;
@@ -463,23 +463,30 @@
   border-color: rgba(125, 211, 252, 0.65);
 }
 
-/* Open-by-default floating Debug Panel with live log (above overlay & modal) */
+/* Open-by-default floating Debug Panel with live log (fixed so Zen containers can never clip it) */
 #forcecode-debug-dock {
-  position: absolute;
-  left: 14px;
-  bottom: 14px;
-  z-index: 4;
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 2147483647;
   width: 410px;
-  max-width: calc(100% - 28px);
+  max-width: calc(100vw - 32px);
   display: none;
   flex-direction: column;
   border-radius: 12px;
-  background: rgba(11, 15, 24, 0.95);
-  border: 1px solid rgba(56, 189, 248, 0.5);
+  background: rgba(11, 15, 24, 0.96);
+  border: 1px solid rgba(56, 189, 248, 0.55);
   box-shadow: 0 14px 40px rgba(0, 0, 0, 0.65);
   backdrop-filter: blur(12px);
   pointer-events: auto;
   overflow: hidden;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+  color: #eef2f7;
+  box-sizing: border-box;
+}
+
+#forcecode-debug-dock * {
+  box-sizing: border-box;
 }
 
 #forcecode-debug-dock[data-visible="true"] {

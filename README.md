@@ -43,7 +43,7 @@ Once today's Daily Problem is solved, social feeds unlock under a heat meter des
    ```powershell
    New-Item -ItemType Junction -Path "$env:APPDATA\zen\Profiles\<your-profile>\chrome\sine-mods\forcecode" -Target "d:\Projekt\Building\Forcecode"
    ```
-4. Ensure **JavaScript mods** are enabled in Sine settings (`about:preferences` → **Sine**), then restart Zen Browser.
+4. **Required for GitHub-installed Sine JS mods**: Enable **`sine.allow-unsafe-js`** (`true`) in Sine settings (Allow external/unsafe JS) or via `about:config` — Sine intentionally skips scripts from non-store GitHub repos unless this preference is enabled. Then restart Zen Browser.
 5. Open **Sine → Forcecode settings** and enter your **Codeforces handle**. Forcecode stays in setup mode (non-blocking) until your handle is configured.
 
 ### Fast Smoke-Test Settings

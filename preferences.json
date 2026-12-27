@@ -1,101 +1,112 @@
 [
   {
-    "type": "text",
-    "label": "**Forcecode — Codeforces Account & Ratings**",
-    "size": "16px",
-    "margin": "4px 0px"
+    "type": "separator",
+    "label": "Codeforces Account & Ratings"
   },
   {
     "type": "string",
     "label": "Codeforces Handle (required to activate locks)",
-    "property": "forcecode.cf.handle"
+    "property": "forcecode.cf.handle",
+    "defaultValue": "",
+    "placeholder": "e.g. tourist"
   },
   {
     "type": "string",
-    "label": "Daily Problem Min Rating (default: 1800)",
-    "property": "forcecode.daily.minRating"
+    "label": "Daily Problem Min Rating",
+    "property": "forcecode.daily.minRating",
+    "defaultValue": "1800",
+    "placeholder": "1800"
   },
   {
     "type": "string",
-    "label": "Daily Problem Max Rating (default: 2200)",
-    "property": "forcecode.daily.maxRating"
+    "label": "Daily Problem Max Rating",
+    "property": "forcecode.daily.maxRating",
+    "defaultValue": "2200",
+    "placeholder": "2200"
   },
   {
     "type": "string",
-    "label": "Hard Focus Lock Min Rating (default: 1600)",
-    "property": "forcecode.lock.minRating"
+    "label": "Hard Focus Lock Min Rating",
+    "property": "forcecode.lock.minRating",
+    "defaultValue": "1600",
+    "placeholder": "1600"
   },
   {
     "type": "string",
-    "label": "Hard Focus Lock Max Rating (default: 2000)",
-    "property": "forcecode.lock.maxRating"
+    "label": "Hard Focus Lock Max Rating",
+    "property": "forcecode.lock.maxRating",
+    "defaultValue": "2000",
+    "placeholder": "2000"
   },
   {
-    "type": "separator"
-  },
-  {
-    "type": "text",
-    "label": "**Heat Meter & Activity Gating**",
-    "size": "16px",
-    "margin": "4px 0px"
+    "type": "separator",
+    "label": "Heat Meter & Activity Gating"
   },
   {
     "type": "string",
-    "label": "Max Continuous Feed Minutes before 100% Heat (default: 10)",
-    "property": "forcecode.heat.maxMinutes"
+    "label": "Max Continuous Feed Minutes before 100% Heat",
+    "property": "forcecode.heat.maxMinutes",
+    "defaultValue": "10",
+    "placeholder": "10"
   },
   {
     "type": "string",
-    "label": "OS Input Idle Timeout in Seconds — treats idle tabs as nothing (default: 30)",
-    "property": "forcecode.heat.idleSeconds"
+    "label": "OS Input Idle Timeout (seconds — treats idle tabs as nothing)",
+    "property": "forcecode.heat.idleSeconds",
+    "defaultValue": "30",
+    "placeholder": "30"
   },
   {
     "type": "checkbox",
     "label": "Exempt DMs (/messages, /messenger, /direct) from heat and Daily Gate",
-    "property": "forcecode.heat.exemptDMs"
+    "property": "forcecode.heat.exemptDMs",
+    "defaultValue": true
   },
   {
     "type": "checkbox",
     "label": "1.5x heat speed on Reels, Watch, and Explore feeds",
-    "property": "forcecode.heat.reelsMultiplier"
+    "property": "forcecode.heat.reelsMultiplier",
+    "defaultValue": true
   },
   {
     "type": "checkbox",
     "label": "Compulsive re-check penalty (+8 heat from 4th visit within 30 min)",
-    "property": "forcecode.heat.recheckPenalty"
+    "property": "forcecode.heat.recheckPenalty",
+    "defaultValue": true
   },
   {
     "type": "checkbox",
     "label": "Same-day difficulty escalation (+100 rating per repeat lock)",
-    "property": "forcecode.lock.escalateRating"
+    "property": "forcecode.lock.escalateRating",
+    "defaultValue": true
   },
   {
-    "type": "separator"
-  },
-  {
-    "type": "text",
-    "label": "**Hard Focus Mode & Safety**",
-    "size": "16px",
-    "margin": "4px 0px"
+    "type": "separator",
+    "label": "Hard Focus Mode & Safety"
   },
   {
     "type": "checkbox",
     "label": "Enable Hard Daily Social Gate (blocks X/FB/IG/Threads until Daily is solved)",
-    "property": "forcecode.daily.enabled"
+    "property": "forcecode.daily.enabled",
+    "defaultValue": true
   },
   {
     "type": "string",
-    "label": "Extra Hard Focus Allowlist Domains (comma-separated, codeforces.com is always allowed)",
-    "property": "forcecode.lock.allowlist"
+    "label": "Extra Hard Focus Allowlist Domains (comma-separated, codeforces.com always allowed)",
+    "property": "forcecode.lock.allowlist",
+    "defaultValue": "",
+    "placeholder": "cppreference.com, cp-algorithms.com"
   },
   {
     "type": "checkbox",
-    "label": "Guard about:preferences & about:addons during Hard Focus Mode (disable while testing)",
-    "property": "forcecode.lock.guardSettings"
+    "label": "Guard about:preferences & about:addons during Hard Focus Mode",
+    "property": "forcecode.lock.guardSettings",
+    "defaultValue": false
   },
   {
     "type": "checkbox",
-    "label": "Enable Debug Tools & Verbose Console Logging (quick testing)",
-    "property": "forcecode.debug.enabled"
+    "label": "Enable Debug Tools & Live Log Panel",
+    "property": "forcecode.debug.enabled",
+    "defaultValue": false
   }
 ]
