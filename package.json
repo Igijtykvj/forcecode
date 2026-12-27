@@ -1,6 +1,6 @@
 {
   "name": "forcecode",
-  "version": "0.3.7",
+  "version": "0.3.8",
   "description": "Zen Browser / Firefox Sine mod with an activity-gated doomscroll heat meter (X, Facebook, Instagram, Threads), Daily Codeforces Problem gate, and Hard Focus Mode.",
   "type": "module",
   "scripts": {

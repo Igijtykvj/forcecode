@@ -41,6 +41,78 @@
     .second-level-menu-list li.backLava {
       border-radius: 6px !important;
     }
+    /* Zen Compact Mode style hover pop-out for Codeforces top chrome (#header + .menu-box) */
+    #body {
+      padding-top: 4px !important;
+    }
+    #header {
+      position: relative !important;
+      max-height: 14px !important;
+      min-height: 14px !important;
+      opacity: 0.08 !important;
+      overflow: hidden !important;
+      margin-bottom: 4px !important;
+      padding: 0 10px !important;
+      border-radius: 10px !important;
+      transition: max-height 180ms ease, opacity 160ms ease, padding 160ms ease, background-color 160ms ease !important;
+    }
+    .menu-box {
+      max-height: 0 !important;
+      opacity: 0 !important;
+      overflow: hidden !important;
+      margin: 0 !important;
+      padding-top: 0 !important;
+      padding-bottom: 0 !important;
+      border-width: 0 !important;
+      border-radius: 10px !important;
+      transition: max-height 180ms ease, opacity 160ms ease, padding 160ms ease, margin 160ms ease, background-color 160ms ease !important;
+    }
+    #header:hover,
+    #header:focus-within,
+    #header:has(+ .menu-box:hover),
+    #header:has(+ .menu-box:focus-within) {
+      max-height: 160px !important;
+      opacity: 1 !important;
+      overflow: visible !important;
+      padding: 8px 12px !important;
+      backdrop-filter: blur(12px) !important;
+    }
+    .menu-box:hover,
+    .menu-box:focus-within,
+    #header:hover + .menu-box,
+    #header:focus-within + .menu-box {
+      max-height: 120px !important;
+      opacity: 1 !important;
+      overflow: visible !important;
+      margin: 4px 0 8px !important;
+      padding: 4px 8px !important;
+      border-width: 1px !important;
+      backdrop-filter: blur(12px) !important;
+    }
+    .second-level-menu {
+      opacity: 0.45 !important;
+      transition: opacity 160ms ease !important;
+    }
+    .second-level-menu:hover,
+    .second-level-menu:focus-within {
+      opacity: 1 !important;
+    }
+    #sidebar {
+      opacity: 0.22 !important;
+      transition: opacity 160ms ease !important;
+    }
+    #sidebar:hover,
+    #sidebar:focus-within {
+      opacity: 1 !important;
+    }
+    #footer {
+      opacity: 0.15 !important;
+      transition: opacity 160ms ease !important;
+    }
+    #footer:hover,
+    #footer:focus-within {
+      opacity: 0.85 !important;
+    }
     .problem-statement .sample-tests .sample-test .input,
     .problem-statement .sample-tests .sample-test .output {
       border-radius: 7px !important;
@@ -65,6 +137,20 @@
       }
       #sidebar a:hover, .sidebox a:hover, .roundbox a:hover {
         color: #ffffff !important;
+      }
+      #header {
+        border-bottom: 1px solid rgba(255, 255, 255, 0.14) !important;
+      }
+      #header:hover,
+      #header:focus-within,
+      #header:has(+ .menu-box:hover),
+      #header:has(+ .menu-box:focus-within),
+      .menu-box:hover,
+      .menu-box:focus-within,
+      #header:hover + .menu-box,
+      #header:focus-within + .menu-box {
+        background-color: rgba(20, 20, 24, 0.85) !important;
+        border-color: rgba(255, 255, 255, 0.16) !important;
       }
       .second-level-menu-list li.backLava {
         background-color: rgba(255, 255, 255, 0.12) !important;
@@ -190,6 +276,20 @@
       }
       .second-level-menu-list li.backLava {
         background-color: rgba(0, 0, 0, 0.08) !important;
+      }
+      #header {
+        border-bottom: 1px solid rgba(0, 0, 0, 0.1) !important;
+      }
+      #header:hover,
+      #header:focus-within,
+      #header:has(+ .menu-box:hover),
+      #header:has(+ .menu-box:focus-within),
+      .menu-box:hover,
+      .menu-box:focus-within,
+      #header:hover + .menu-box,
+      #header:focus-within + .menu-box {
+        background-color: rgba(248, 248, 250, 0.92) !important;
+        border-color: rgba(0, 0, 0, 0.12) !important;
       }
       .sidebox ul li:hover, .sidebox li:hover,
       .roundbox ul li:hover, .roundbox li:hover {
