@@ -23,37 +23,12 @@
   let cachedSheetUri = null;
 
   const EMBED_CSS = `
-    :root, html, body, #body, #pageContent, .problem-statement, .ttypography {
+    :root, html, body, #body, #header, #pageContent, #sidebar, #footer,
+    .roundbox, .sidebox, .menu-box, .second-level-menu,
+    .datatable, .datatable > div, .problem-statement, .ttypography {
       background: transparent !important;
       background-color: transparent !important;
       background-image: none !important;
-    }
-    #header, #sidebar, #footer, .menu-box, .second-level-menu,
-    .lang-chooser, .alert, .roundbox.sidebox {
-      display: none !important;
-    }
-    #body {
-      padding-top: 0 !important;
-      min-width: 0 !important;
-    }
-    #pageContent {
-      margin: 0 auto !important;
-      max-width: 780px !important;
-      width: 100% !important;
-      padding: 16px 20px 40px !important;
-      float: none !important;
-      box-sizing: border-box !important;
-    }
-    .problem-statement {
-      margin: 0 !important;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif !important;
-      font-size: 14.5px !important;
-      line-height: 1.65 !important;
-    }
-    .problem-statement .header .title {
-      font-size: 1.6em !important;
-      font-weight: 600 !important;
-      letter-spacing: -0.02em !important;
     }
     .problem-statement .sample-tests .sample-test .input,
     .problem-statement .sample-tests .sample-test .output {
@@ -61,25 +36,27 @@
       overflow: hidden !important;
       margin-bottom: 10px !important;
     }
-    .problem-statement .sample-tests .sample-test pre {
-      font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace !important;
-      font-size: 12.5px !important;
-      line-height: 1.5 !important;
-      padding: 10px 12px !important;
-    }
     @media (prefers-color-scheme: dark) {
-      :root, html, body, #pageContent, .problem-statement, .ttypography,
+      :root, html, body, #body, #header, #pageContent, #sidebar, #footer,
+      .roundbox, .sidebox, .problem-statement, .ttypography,
       .problem-statement .header, .problem-statement .section-title,
+      .caption, .titled, .menu-list li a, .second-level-menu-list li a,
       mjx-container, .MathJax, .MathJax_Display {
         color: #f4f4f6 !important;
       }
       .problem-statement .header .property-title,
-      .problem-statement .epigraph {
+      .problem-statement .epigraph, #footer, .smaller {
         color: rgba(244, 244, 246, 0.65) !important;
       }
-      #pageContent a, .problem-statement a {
+      #body a, #header a, #pageContent a, #sidebar a, #footer a {
         color: #e4e4e7 !important;
         text-decoration-color: rgba(244, 244, 246, 0.35) !important;
+      }
+      .roundbox, .sidebox, .menu-box, .datatable {
+        border-color: rgba(255, 255, 255, 0.14) !important;
+      }
+      .roundbox .titled, .sidebox .titled {
+        border-bottom-color: rgba(255, 255, 255, 0.12) !important;
       }
       .problem-statement .sample-tests .sample-test .input,
       .problem-statement .sample-tests .sample-test .output {
@@ -103,9 +80,8 @@
       .problem-statement .test-example-line-odd {
         background: transparent !important;
       }
-      .problem-statement table, .problem-statement th, .problem-statement td,
-      #pageContent table, #pageContent th, #pageContent td {
-        border-color: rgba(255, 255, 255, 0.16) !important;
+      table, th, td, .datatable td, .datatable th, .datatable .dark {
+        border-color: rgba(255, 255, 255, 0.14) !important;
         background: transparent !important;
         color: #f4f4f6 !important;
       }
@@ -121,37 +97,34 @@
         border: 1px solid rgba(255, 255, 255, 0.18) !important;
         border-radius: 5px !important;
       }
-      #pageContent .submit-form, #pageContent .table-form,
-      #pageContent .table-form td, #pageContent .field-name,
-      #pageContent .shiftUp, #pageContent .notice {
+      #body .submit-form, #body .table-form, #body .table-form td,
+      #body .field-name, #body .shiftUp, #body .notice {
         color: #f4f4f6 !important;
         background: transparent !important;
       }
-      #pageContent select, #pageContent textarea,
-      #pageContent input[type="text"], #pageContent input[type="file"],
-      #pageContent input[type="number"] {
+      #body select, #body textarea,
+      #body input[type="text"], #body input[type="password"],
+      #body input[type="file"], #body input[type="number"],
+      #body input[type="search"] {
         background: rgba(24, 24, 27, 0.85) !important;
         color: #f4f4f6 !important;
         border: 1px solid rgba(255, 255, 255, 0.22) !important;
         border-radius: 6px !important;
-        padding: 4px 8px !important;
       }
-      #pageContent select option {
+      #body select option {
         background: #18181b !important;
         color: #f4f4f6 !important;
       }
-      #pageContent input[type="submit"], #pageContent button, #pageContent .submit {
+      #body input[type="submit"], #body button, #body .submit {
         background: #ededf0 !important;
         color: #121214 !important;
         border: 1px solid rgba(255, 255, 255, 0.2) !important;
         border-radius: 6px !important;
-        padding: 5px 14px !important;
-        font-weight: 600 !important;
-        cursor: pointer !important;
       }
     }
     @media (prefers-color-scheme: light) {
-      :root, html, body, #pageContent, .problem-statement, .ttypography,
+      :root, html, body, #body, #header, #pageContent, #sidebar, #footer,
+      .problem-statement, .ttypography,
       mjx-container, .MathJax, .MathJax_Display {
         color: #18181b !important;
       }
@@ -171,23 +144,14 @@
         color: #18181b !important;
         border-color: rgba(0, 0, 0, 0.1) !important;
       }
-      #pageContent select, #pageContent textarea,
-      #pageContent input[type="text"], #pageContent input[type="file"],
-      #pageContent input[type="number"] {
+      #body select, #body textarea,
+      #body input[type="text"], #body input[type="password"],
+      #body input[type="file"], #body input[type="number"],
+      #body input[type="search"] {
         background: rgba(255, 255, 255, 0.85) !important;
         color: #18181b !important;
         border: 1px solid rgba(0, 0, 0, 0.2) !important;
         border-radius: 6px !important;
-        padding: 4px 8px !important;
-      }
-      #pageContent input[type="submit"], #pageContent button, #pageContent .submit {
-        background: #18181b !important;
-        color: #ffffff !important;
-        border: 1px solid rgba(0, 0, 0, 0.2) !important;
-        border-radius: 6px !important;
-        padding: 5px 14px !important;
-        font-weight: 600 !important;
-        cursor: pointer !important;
       }
     }
   `;
@@ -213,8 +177,12 @@
   function injectEmbedStyle(win, doc) {
     try {
       if (!win || !doc || !doc.documentElement) return false;
-      // Only style actual Codeforces content pages; never hide Cloudflare challenge widgets
-      if (!doc.querySelector("#pageContent") && !doc.querySelector(".problem-statement")) {
+      // Only style actual Codeforces pages; never touch Cloudflare challenge widgets
+      if (
+        !doc.querySelector("#body") &&
+        !doc.querySelector("#pageContent") &&
+        !doc.querySelector(".problem-statement")
+      ) {
         return false;
       }
       if (styledWindows.has(win)) return true;
