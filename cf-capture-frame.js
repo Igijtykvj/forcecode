@@ -30,6 +30,17 @@
       background-color: transparent !important;
       background-image: none !important;
     }
+    .second-level-menu-list li.backLava,
+    .second-level-menu-list li.backLava div,
+    .leftLava, .rightLava, .bottomLava,
+    .roundbox-lt, .roundbox-rt, .roundbox-lb, .roundbox-rb,
+    .lt, .rt, .lb, .rb {
+      background-image: none !important;
+      background-color: transparent !important;
+    }
+    .second-level-menu-list li.backLava {
+      border-radius: 6px !important;
+    }
     .problem-statement .sample-tests .sample-test .input,
     .problem-statement .sample-tests .sample-test .output {
       border-radius: 7px !important;
@@ -52,11 +63,47 @@
         color: #e4e4e7 !important;
         text-decoration-color: rgba(244, 244, 246, 0.35) !important;
       }
+      #sidebar a:hover, .sidebox a:hover, .roundbox a:hover {
+        color: #ffffff !important;
+      }
+      .second-level-menu-list li.backLava {
+        background-color: rgba(255, 255, 255, 0.12) !important;
+      }
+      .menu-list li.current {
+        border-bottom-color: rgba(255, 255, 255, 0.6) !important;
+      }
       .roundbox, .sidebox, .menu-box, .datatable {
         border-color: rgba(255, 255, 255, 0.14) !important;
       }
       .roundbox .titled, .sidebox .titled {
         border-bottom-color: rgba(255, 255, 255, 0.12) !important;
+      }
+      .sidebox ul li, .sidebox li, .roundbox ul li, .roundbox li {
+        background-color: transparent !important;
+        border-color: rgba(255, 255, 255, 0.1) !important;
+        color: #f4f4f6 !important;
+      }
+      .sidebox ul li:hover, .sidebox li:hover,
+      .roundbox ul li:hover, .roundbox li:hover,
+      .sidebox .highlighted, .roundbox .highlighted {
+        background-color: rgba(255, 255, 255, 0.08) !important;
+        border-color: rgba(255, 255, 255, 0.16) !important;
+        color: #f4f4f6 !important;
+      }
+      .sidebox .rtable td, .sidebox .rtable th {
+        background: transparent !important;
+        border-color: rgba(255, 255, 255, 0.12) !important;
+      }
+      .tag-box {
+        background-color: rgba(255, 255, 255, 0.08) !important;
+        border: 1px solid rgba(255, 255, 255, 0.14) !important;
+        color: #f4f4f6 !important;
+        border-radius: 5px !important;
+      }
+      .alert, .alert-info, .alert-success, .alert-warning {
+        background-color: rgba(255, 255, 255, 0.07) !important;
+        border-color: rgba(255, 255, 255, 0.16) !important;
+        color: #f4f4f6 !important;
       }
       .problem-statement .sample-tests .sample-test .input,
       .problem-statement .sample-tests .sample-test .output {
@@ -80,10 +127,14 @@
       .problem-statement .test-example-line-odd {
         background: transparent !important;
       }
-      table, th, td, .datatable td, .datatable th, .datatable .dark {
+      table, th, td, .datatable td, .datatable th,
+      .datatable td.dark, .datatable tr.dark td {
         border-color: rgba(255, 255, 255, 0.14) !important;
         background: transparent !important;
         color: #f4f4f6 !important;
+      }
+      .datatable tr.dark td, .datatable td.dark {
+        background: rgba(255, 255, 255, 0.04) !important;
       }
       .problem-statement img {
         background: #fcfcfd !important;
@@ -91,11 +142,20 @@
         border-radius: 7px !important;
         border: 1px solid rgba(255, 255, 255, 0.15) !important;
       }
+      .sidebox ul li img {
+        background: transparent !important;
+        padding: 0 !important;
+        border: 0 !important;
+        vertical-align: middle !important;
+      }
       .problem-statement .input-output-copier {
         background: rgba(255, 255, 255, 0.1) !important;
         color: #f4f4f6 !important;
         border: 1px solid rgba(255, 255, 255, 0.18) !important;
         border-radius: 5px !important;
+      }
+      .problem-statement .input-output-copier:hover {
+        background: rgba(255, 255, 255, 0.18) !important;
       }
       #body .submit-form, #body .table-form, #body .table-form td,
       #body .field-name, #body .shiftUp, #body .notice {
@@ -127,6 +187,14 @@
       .problem-statement, .ttypography,
       mjx-container, .MathJax, .MathJax_Display {
         color: #18181b !important;
+      }
+      .second-level-menu-list li.backLava {
+        background-color: rgba(0, 0, 0, 0.08) !important;
+      }
+      .sidebox ul li:hover, .sidebox li:hover,
+      .roundbox ul li:hover, .roundbox li:hover {
+        background-color: rgba(0, 0, 0, 0.05) !important;
+        border-color: rgba(0, 0, 0, 0.12) !important;
       }
       .problem-statement .sample-tests .sample-test .input,
       .problem-statement .sample-tests .sample-test .output {
