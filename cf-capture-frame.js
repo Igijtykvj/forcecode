@@ -19,6 +19,151 @@
   let lastSentKey = "";
   let retryTimer = null;
 
+  const EMBED_STYLE_ID = "forcecode-embed-style";
+  const EMBED_CSS = `
+    html, body, #body, #pageContent, .problem-statement, .ttypography {
+      background: transparent !important;
+      background-color: transparent !important;
+      background-image: none !important;
+    }
+    #header, #sidebar, #footer, .menu-box, .second-level-menu,
+    .lang-chooser, .alert, .roundbox.sidebox {
+      display: none !important;
+    }
+    #body {
+      padding-top: 0 !important;
+      min-width: 0 !important;
+    }
+    #pageContent {
+      margin: 0 auto !important;
+      max-width: 780px !important;
+      width: 100% !important;
+      padding: 16px 20px 40px !important;
+      float: none !important;
+      box-sizing: border-box !important;
+    }
+    .problem-statement {
+      margin: 0 !important;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif !important;
+      font-size: 14.5px !important;
+      line-height: 1.65 !important;
+    }
+    .problem-statement .header .title {
+      font-size: 1.6em !important;
+      font-weight: 600 !important;
+      letter-spacing: -0.02em !important;
+    }
+    .problem-statement .sample-tests .sample-test .input,
+    .problem-statement .sample-tests .sample-test .output {
+      border-radius: 7px !important;
+      overflow: hidden !important;
+      margin-bottom: 10px !important;
+    }
+    .problem-statement .sample-tests .sample-test pre {
+      font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace !important;
+      font-size: 12.5px !important;
+      line-height: 1.5 !important;
+      padding: 10px 12px !important;
+    }
+    @media (prefers-color-scheme: dark) {
+      html, body, #pageContent, .problem-statement, .ttypography,
+      .problem-statement .header, .problem-statement .section-title,
+      mjx-container, .MathJax, .MathJax_Display {
+        color: #f4f4f6 !important;
+      }
+      .problem-statement .header .property-title,
+      .problem-statement .epigraph {
+        color: rgba(244, 244, 246, 0.65) !important;
+      }
+      #pageContent a, .problem-statement a {
+        color: #e4e4e7 !important;
+        text-decoration-color: rgba(244, 244, 246, 0.35) !important;
+      }
+      .problem-statement .sample-tests .sample-test .input,
+      .problem-statement .sample-tests .sample-test .output {
+        border: 1px solid rgba(255, 255, 255, 0.14) !important;
+        background: rgba(255, 255, 255, 0.04) !important;
+      }
+      .problem-statement .sample-tests .sample-test .title {
+        background: rgba(255, 255, 255, 0.07) !important;
+        color: #f4f4f6 !important;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.12) !important;
+      }
+      .problem-statement .sample-tests .sample-test pre,
+      .problem-statement pre, .problem-statement code, .ttypography .tex-font-style-tt {
+        background: rgba(255, 255, 255, 0.05) !important;
+        color: #f4f4f6 !important;
+        border-color: rgba(255, 255, 255, 0.12) !important;
+      }
+      .problem-statement .test-example-line-even {
+        background: rgba(255, 255, 255, 0.04) !important;
+      }
+      .problem-statement .test-example-line-odd {
+        background: transparent !important;
+      }
+      .problem-statement table, .problem-statement th, .problem-statement td,
+      #pageContent table, #pageContent th, #pageContent td {
+        border-color: rgba(255, 255, 255, 0.16) !important;
+        background: transparent !important;
+        color: #f4f4f6 !important;
+      }
+      .problem-statement img {
+        background: #fcfcfd !important;
+        padding: 6px !important;
+        border-radius: 7px !important;
+        border: 1px solid rgba(255, 255, 255, 0.15) !important;
+      }
+      .problem-statement .input-output-copier {
+        background: rgba(255, 255, 255, 0.1) !important;
+        color: #f4f4f6 !important;
+        border: 1px solid rgba(255, 255, 255, 0.18) !important;
+        border-radius: 5px !important;
+      }
+    }
+    @media (prefers-color-scheme: light) {
+      html, body, #pageContent, .problem-statement, .ttypography,
+      mjx-container, .MathJax, .MathJax_Display {
+        color: #18181b !important;
+      }
+      .problem-statement .sample-tests .sample-test .input,
+      .problem-statement .sample-tests .sample-test .output {
+        border: 1px solid rgba(0, 0, 0, 0.12) !important;
+        background: rgba(0, 0, 0, 0.03) !important;
+      }
+      .problem-statement .sample-tests .sample-test .title {
+        background: rgba(0, 0, 0, 0.05) !important;
+        color: #18181b !important;
+        border-bottom: 1px solid rgba(0, 0, 0, 0.1) !important;
+      }
+      .problem-statement .sample-tests .sample-test pre,
+      .problem-statement pre, .problem-statement code, .ttypography .tex-font-style-tt {
+        background: rgba(0, 0, 0, 0.04) !important;
+        color: #18181b !important;
+        border-color: rgba(0, 0, 0, 0.1) !important;
+      }
+    }
+  `;
+
+  function injectEmbedStyle(doc) {
+    try {
+      if (!doc || !doc.documentElement) return;
+      // Only style actual Codeforces content pages; never hide Cloudflare challenge widgets
+      if (!doc.querySelector("#pageContent") && !doc.querySelector(".problem-statement")) return;
+      if (doc.getElementById(EMBED_STYLE_ID)) return;
+      const style = doc.createElement("style");
+      style.id = EMBED_STYLE_ID;
+      style.textContent = EMBED_CSS;
+      (doc.head || doc.documentElement).appendChild(style);
+    } catch {}
+  }
+
+  function removeEmbedStyle() {
+    try {
+      const win = getWin();
+      win?.document?.getElementById(EMBED_STYLE_ID)?.remove();
+    } catch {}
+  }
+
   function getWin() {
     try {
       if (cleanedUp || typeof content === "undefined" || !content) return null;
@@ -55,6 +200,8 @@
 
     const doc = win.document;
     if (!doc || !doc.documentElement) return false;
+
+    injectEmbedStyle(doc);
 
     const statementEl = doc.querySelector(".problem-statement");
     if (!statementEl) return false;
@@ -126,6 +273,7 @@
 
   function cleanup() {
     if (cleanedUp) return;
+    removeEmbedStyle();
     cleanedUp = true;
     if (retryTimer) {
       try {

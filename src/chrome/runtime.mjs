@@ -594,6 +594,7 @@ function initForcecodeWindow() {
       browser.setAttribute("remote", "true");
       browser.setAttribute("maychangeremoteness", "true");
       browser.setAttribute("disableglobalhistory", "true");
+      browser.setAttribute("transparent", "true");
       browser.setAttribute("flex", "1");
       browser.className = "fc-embedded-browser";
       overlayBrowserWrapEl.appendChild(browser);
