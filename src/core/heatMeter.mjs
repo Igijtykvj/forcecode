@@ -35,6 +35,7 @@ export const DEFAULT_CONFIG = Object.freeze({
   escalateRating: true,
   allowlist: [],
   guardSettings: false,
+  debugEnabled: false,
 });
 
 export function normalizeConfig(partial = {}) {
@@ -76,6 +77,8 @@ export function normalizeConfig(partial = {}) {
       partial.escalateRating !== undefined ? Boolean(partial.escalateRating) : DEFAULT_CONFIG.escalateRating,
     guardSettings:
       partial.guardSettings !== undefined ? Boolean(partial.guardSettings) : DEFAULT_CONFIG.guardSettings,
+    debugEnabled:
+      partial.debugEnabled !== undefined ? Boolean(partial.debugEnabled) : DEFAULT_CONFIG.debugEnabled,
   };
 }
 
@@ -283,14 +286,20 @@ export function applyLockReroll(state, newProblem, nowSec) {
   };
 }
 
-export function startEmergencyPause(state, typedPhrase, waitedSeconds, nowMs = Date.now()) {
+export function startEmergencyPause(
+  state,
+  typedPhrase,
+  waitedSeconds,
+  nowMs = Date.now(),
+  minWaitSeconds = EMERGENCY_WAIT_SECONDS
+) {
   if (!state.lock?.active) {
     return { ok: false, reason: "Not currently locked." };
   }
-  if (Number(waitedSeconds) < EMERGENCY_WAIT_SECONDS) {
+  if (Number(waitedSeconds) < minWaitSeconds) {
     return {
       ok: false,
-      reason: `Wait ${EMERGENCY_WAIT_SECONDS - Math.floor(waitedSeconds)}s more before pausing.`,
+      reason: `Wait ${minWaitSeconds - Math.floor(waitedSeconds)}s more before pausing.`,
     };
   }
   if (String(typedPhrase || "").trim() !== EMERGENCY_PHRASE) {

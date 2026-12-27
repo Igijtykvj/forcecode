@@ -203,8 +203,12 @@ test("Emergency Pause requires 60s wait + exact phrase and auto-resumes Hard Foc
   state.lock.active = true;
   state.lock.assignedAtSec = Math.floor(nowMs / 1000);
 
-  // Too early
+  // Too early (prod 60s wait)
   assert.equal(startEmergencyPause(state, EMERGENCY_PHRASE, 30, nowMs).ok, false);
+  // Debug fast 3s wait succeeds at 3s with exact phrase, still rejects wrong phrase
+  assert.equal(startEmergencyPause(state, EMERGENCY_PHRASE, 2, nowMs, 3).ok, false);
+  assert.equal(startEmergencyPause(state, "wrong phrase", 3, nowMs, 3).ok, false);
+  assert.equal(startEmergencyPause(state, EMERGENCY_PHRASE, 3, nowMs, 3).ok, true);
   // Wrong phrase
   assert.equal(startEmergencyPause(state, "wrong phrase", EMERGENCY_WAIT_SECONDS, nowMs).ok, false);
 

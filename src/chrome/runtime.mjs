@@ -72,6 +72,26 @@ function initForcecodeWindow() {
   let emergencyStartedAtMs = 0;
   let emergencyTypedPhrase = "";
 
+  // Debug testing state (active only in debug build or when forcecode.debug.enabled = true)
+  let debugMockIdleMs = null;
+
+  function isDebugActive() {
+    return Boolean(
+      (typeof __FORCECODE_DEBUG_BUILD__ !== "undefined" && __FORCECODE_DEBUG_BUILD__) ||
+        config.debugEnabled
+    );
+  }
+
+  function getEmergencyWaitSeconds() {
+    return isDebugActive() ? 3 : EMERGENCY_WAIT_SECONDS;
+  }
+
+  function debugLog(...args) {
+    if (isDebugActive()) {
+      console.log("[Forcecode DEBUG]", ...args);
+    }
+  }
+
   // DOM references
   let toolbarBtn = null;
   let viewportLayer = null;
@@ -121,6 +141,7 @@ function initForcecodeWindow() {
       escalateRating: getPrefBool("forcecode.lock.escalateRating", true),
       allowlist: parseAllowlist(getPrefStr("forcecode.lock.allowlist", "")),
       guardSettings: getPrefBool("forcecode.lock.guardSettings", false),
+      debugEnabled: getPrefBool("forcecode.debug.enabled", false),
     });
   }
 
@@ -133,6 +154,9 @@ function initForcecodeWindow() {
   }
 
   function getIdleTimeMs() {
+    if (isDebugActive() && Number.isFinite(debugMockIdleMs)) {
+      return debugMockIdleMs;
+    }
     try {
       return idleService ? Number(idleService.idleTime || 0) : 0;
     } catch {
@@ -591,14 +615,149 @@ function initForcecodeWindow() {
     const confirmBtn = overlayEl.querySelector("#fc-emergency-confirm-btn");
     if (!waitNode || !confirmBtn) return;
 
+    const requiredWait = getEmergencyWaitSeconds();
     const waited = Math.floor((nowMs - emergencyStartedAtMs) / 1000);
-    const remaining = Math.max(0, EMERGENCY_WAIT_SECONDS - waited);
+    const remaining = Math.max(0, requiredWait - waited);
     waitNode.textContent =
       remaining > 0
-        ? `Cooldown remaining: ${remaining}s before pause can be confirmed`
+        ? `Cooldown remaining: ${remaining}s before pause can be confirmed${
+            isDebugActive() ? " [DEBUG 3s]" : ""
+          }`
         : "Cooldown complete. Type the phrase below to pause for 15 minutes.";
     confirmBtn.disabled =
       remaining > 0 || emergencyTypedPhrase.trim() !== EMERGENCY_PHRASE;
+  }
+
+  async function debugAddHeat(amount) {
+    if (!isDebugActive()) return;
+    const nextHeat = Math.min(100, Math.max(0, state.heat + amount));
+    state = { ...state, heat: nextHeat };
+    if (nextHeat >= 100 && !state.lock.active) {
+      state = {
+        ...state,
+        heat: 100,
+        lock: {
+          active: true,
+          problem: null,
+          assignedAtSec: Math.floor(Date.now() / 1000),
+          rerollsUsed: 0,
+          excludedKeys: [],
+          emergencyPauseUntilMs: 0,
+        },
+      };
+    }
+    debugLog("debugAddHeat", { amount, heat: state.heat, lockActive: state.lock.active });
+    await saveStateToDisk(true);
+    await ensureRequiredProblemsAssigned();
+    renderAll(true);
+  }
+
+  async function debugTriggerLock() {
+    if (!isDebugActive()) return;
+    state = {
+      ...state,
+      heat: 100,
+      daily: state.daily.completed ? state.daily : markDailyCompleted(state.daily, new Date()),
+      lock: {
+        active: true,
+        problem: state.lock.problem || null,
+        assignedAtSec: Math.floor(Date.now() / 1000),
+        rerollsUsed: 0,
+        excludedKeys: [],
+        emergencyPauseUntilMs: 0,
+      },
+    };
+    debugLog("debugTriggerLock");
+    await saveStateToDisk(true);
+    await ensureRequiredProblemsAssigned();
+    renderAll(true);
+  }
+
+  async function debugMockDailyAC() {
+    if (!isDebugActive()) return;
+    state = {
+      ...state,
+      daily: markDailyCompleted(state.daily, new Date()),
+    };
+    statusFeedback = {
+      text: `[DEBUG] Marked Daily solved (streak ${state.daily.currentStreak}).`,
+      tone: "success",
+    };
+    debugLog("debugMockDailyAC", state.daily);
+    await saveStateToDisk(true);
+    renderAll(true);
+  }
+
+  async function debugMockLockAC() {
+    if (!isDebugActive()) return;
+    state = completeLock(state);
+    emergencyOpen = false;
+    emergencyStartedAtMs = 0;
+    emergencyTypedPhrase = "";
+    statusFeedback = {
+      text: `[DEBUG] Unlocked Hard Focus Mode (locksToday=${state.locksCompletedToday}).`,
+      tone: "success",
+    };
+    debugLog("debugMockLockAC", state);
+    await saveStateToDisk(true);
+    renderAll(true);
+  }
+
+  async function debugResetState() {
+    if (!isDebugActive()) return;
+    state = createInitialState(new Date());
+    debugMockIdleMs = null;
+    emergencyOpen = false;
+    emergencyStartedAtMs = 0;
+    emergencyTypedPhrase = "";
+    statusFeedback = { text: "[DEBUG] State reset to fresh day.", tone: "" };
+    debugLog("debugResetState");
+    await saveStateToDisk(true);
+    await ensureRequiredProblemsAssigned();
+    renderAll(true);
+  }
+
+  function buildDebugPanel() {
+    const box = el("div", "fc-debug-box");
+    const hdr = el("div", "fc-debug-header");
+    hdr.appendChild(
+      el(
+        "span",
+        "",
+        typeof __FORCECODE_DEBUG_BUILD__ !== "undefined" && __FORCECODE_DEBUG_BUILD__
+          ? "Debug Build Tools"
+          : "Debug Mode Tools"
+      )
+    );
+    hdr.appendChild(
+      el(
+        "span",
+        "",
+        debugMockIdleMs != null ? `Mock Idle: ${Math.round(debugMockIdleMs / 1000)}s` : "Live Idle"
+      )
+    );
+    box.appendChild(hdr);
+
+    const row = el("div", "fc-debug-actions");
+    const addBtn = (label, onClick) => {
+      const b = el("button", "fc-btn fc-btn-debug", label);
+      b.addEventListener("click", onClick);
+      row.appendChild(b);
+    };
+
+    addBtn("+25% Heat", () => debugAddHeat(25));
+    addBtn("Trigger Lock", () => debugTriggerLock());
+    addBtn("Mock Daily AC", () => debugMockDailyAC());
+    addBtn("Mock Lock AC", () => debugMockLockAC());
+    addBtn(debugMockIdleMs != null ? "Real Idle" : "Sim Idle (40s)", () => {
+      debugMockIdleMs = debugMockIdleMs != null ? null : 40_000;
+      debugLog("setMockIdleMs", debugMockIdleMs);
+      renderAll(true);
+    });
+    addBtn("Reset State", () => debugResetState());
+
+    box.appendChild(row);
+    return box;
   }
 
   function renderOverlay(mode, blocked, forceRebuild = false) {
@@ -620,6 +779,8 @@ function initForcecodeWindow() {
       entry?.rerollsUsed || 0,
       isVerifying ? "1" : "0",
       emergencyOpen ? "1" : "0",
+      isDebugActive() ? "1" : "0",
+      debugMockIdleMs ?? "",
       statusFeedback.text,
       statusFeedback.tone,
     ].join("|");
@@ -761,7 +922,13 @@ function initForcecodeWindow() {
       confirmBtn.disabled = true;
       confirmBtn.addEventListener("click", async () => {
         const waitedSec = Math.floor((Date.now() - emergencyStartedAtMs) / 1000);
-        const res = startEmergencyPause(state, emergencyTypedPhrase, waitedSec, Date.now());
+        const res = startEmergencyPause(
+          state,
+          emergencyTypedPhrase,
+          waitedSec,
+          Date.now(),
+          getEmergencyWaitSeconds()
+        );
         if (res.ok) {
           state = res.state;
           emergencyOpen = false;
@@ -776,7 +943,21 @@ function initForcecodeWindow() {
         }
       });
       emBox.appendChild(confirmBtn);
+
+      if (isDebugActive()) {
+        const fillBtn = el("button", "fc-btn fc-btn-debug", "[DEBUG] Auto-Fill Phrase");
+        fillBtn.addEventListener("click", () => {
+          emergencyTypedPhrase = EMERGENCY_PHRASE;
+          input.value = EMERGENCY_PHRASE;
+          updateEmergencyCountdownInPlace(Date.now());
+        });
+        emBox.appendChild(fillBtn);
+      }
       card.appendChild(emBox);
+    }
+
+    if (isDebugActive()) {
+      card.appendChild(buildDebugPanel());
     }
 
     overlayEl.appendChild(card);
@@ -824,6 +1005,24 @@ function initForcecodeWindow() {
         } catch {}
       });
       card.appendChild(openPrefsBtn);
+
+      if (isDebugActive()) {
+        const quickHandleBtn = el(
+          "button",
+          "fc-btn fc-btn-debug",
+          "[DEBUG] Set Test Handle (tourist) & Start"
+        );
+        quickHandleBtn.addEventListener("click", () => {
+          try {
+            Services.prefs.setStringPref("forcecode.cf.handle", "tourist");
+          } catch {}
+          config = readPreferences();
+          ensureRequiredProblemsAssigned();
+          renderAll(true);
+        });
+        card.appendChild(quickHandleBtn);
+      }
+
       modalEl.appendChild(card);
       return;
     }
@@ -926,6 +1125,10 @@ function initForcecodeWindow() {
       card.appendChild(msg);
     }
 
+    if (isDebugActive()) {
+      card.appendChild(buildDebugPanel());
+    }
+
     modalEl.appendChild(card);
   }
 
@@ -1019,9 +1222,33 @@ function initForcecodeWindow() {
     },
   };
 
+  function syncDebugGlobal() {
+    if (isDebugActive()) {
+      window.ForcecodeDebug = {
+        getState: () => structuredClone(state),
+        getConfig: () => structuredClone(config),
+        getCurrentUrl: getCurrentTabUrl,
+        classifyCurrentUrl: () => classifyUrl(getCurrentTabUrl(), config),
+        addHeat: debugAddHeat,
+        triggerLock: debugTriggerLock,
+        mockDailyAC: debugMockDailyAC,
+        mockLockAC: debugMockLockAC,
+        resetState: debugResetState,
+        setMockIdleMs: (ms) => {
+          debugMockIdleMs = ms == null ? null : Number(ms);
+          renderAll(true);
+        },
+      };
+    } else if (window.ForcecodeDebug) {
+      delete window.ForcecodeDebug;
+    }
+  }
+
   const prefObserver = {
     observe() {
       config = readPreferences();
+      syncDebugGlobal();
+      debugLog("Preferences updated", config);
       ensureRequiredProblemsAssigned();
       renderAll(true);
     },
@@ -1055,11 +1282,20 @@ function initForcecodeWindow() {
       Services.prefs.removeObserver(PREF_BRANCH, prefObserver);
     } catch {}
     window.removeEventListener("keydown", onKeyDown);
+    if (window.ForcecodeDebug) {
+      delete window.ForcecodeDebug;
+    }
   }
 
   async function boot() {
     mountChromeUI();
     await loadStateFromDisk();
+    syncDebugGlobal();
+    debugLog("Booted Forcecode", {
+      debugBuild: typeof __FORCECODE_DEBUG_BUILD__ !== "undefined" && __FORCECODE_DEBUG_BUILD__,
+      handle: config.handle,
+      mode: getEffectiveMode(state, config, Date.now()),
+    });
 
     gBrowser?.addTabsProgressListener(progressListener);
     gBrowser?.tabContainer?.addEventListener("TabSelect", onTabSelect);

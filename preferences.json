@@ -92,5 +92,10 @@
     "type": "checkbox",
     "label": "Guard about:preferences & about:addons during Hard Focus Mode (disable while testing)",
     "property": "forcecode.lock.guardSettings"
+  },
+  {
+    "type": "checkbox",
+    "label": "Enable Debug Tools & Verbose Console Logging (quick testing)",
+    "property": "forcecode.debug.enabled"
   }
 ]

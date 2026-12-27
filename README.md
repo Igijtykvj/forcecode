@@ -56,13 +56,17 @@ For quick testing, temporarily set in Sine → Forcecode settings:
 
 ---
 
-## Development & Testing
+## Development, Debug Build & Testing
 
 Zero external npm dependencies (requires Node 20+):
 
 ```powershell
-# Bundle src/ into forcecode.uc.mjs
+# Standard production bundle -> forcecode.uc.mjs
 npm run build
+
+# Debug bundle -> forcecode.uc.mjs (enables Debug Tools UI, 3s Emergency Pause,
+# [Forcecode DEBUG] console logs, and window.ForcecodeDebug API)
+npm run build:debug
 
 # Syntax-check the generated bundle
 npm run check
@@ -70,3 +74,10 @@ npm run check
 # Run unit tests (URL matcher, heat meter, idle behavior, Daily Problem, CF API)
 npm test
 ```
+
+### Debug Tools (Quick Testing in Zen Browser)
+When built with `npm run build:debug` (or when **Enable Debug Tools** is checked in Sine → Forcecode preferences):
+- Press **`Alt+Shift+C`** (or view any lock overlay) to use one-click controls: **`+25% Heat`**, **`Trigger Lock`**, **`Mock Daily AC`**, **`Mock Lock AC`**, **`Sim Idle (40s)`**, **`Reset State`**, and **`[DEBUG] Set Test Handle (tourist)`**.
+- **Emergency Pause** uses a **3-second** countdown (instead of 60s) and includes an **`Auto-Fill Phrase`** button.
+- Open Zen's Browser Console (**`Ctrl+Shift+J`**) to view `[Forcecode DEBUG]` logs or call `window.ForcecodeDebug` (`getState()`, `addHeat(25)`, `triggerLock()`, `mockDailyAC()`, `mockLockAC()`, `setMockIdleMs(40000)`, `resetState()`).
+- Run `npm run build` before normal daily use to strip the always-on debug flag.

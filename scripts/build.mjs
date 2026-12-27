@@ -10,6 +10,8 @@ import { fileURLToPath } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, "..");
 
+const isDebugBuild = process.argv.includes("--debug");
+
 const MODULE_ORDER = [
   "src/core/urlMatcher.mjs",
   "src/core/codeforces.mjs",
@@ -36,11 +38,14 @@ const chunks = MODULE_ORDER.map((relPath) => {
     .join("\n")}`;
 });
 
-const bundle = `// GENERATED FILE — Do not edit directly. Edit files in src/ and run "npm run build".
+const modeLabel = isDebugBuild ? "DEBUG" : "PROD";
+const bundle = `// GENERATED FILE [${modeLabel}] — Do not edit directly. Edit files in src/ and run "npm run build" or "npm run build:debug".
 // Forcecode Sine Mod for Zen Browser / Firefox
 
 (function ForcecodeSineMod() {
   "use strict";
+
+  const __FORCECODE_DEBUG_BUILD__ = ${isDebugBuild};
 
 ${chunks.join("\n\n")}
 })();
@@ -48,4 +53,4 @@ ${chunks.join("\n\n")}
 
 const outPath = path.join(rootDir, "forcecode.uc.mjs");
 fs.writeFileSync(outPath, bundle, "utf8");
-console.log(`Built ${path.relative(rootDir, outPath)} (${bundle.length} bytes)`);
+console.log(`Built ${path.relative(rootDir, outPath)} [${modeLabel}] (${bundle.length} bytes)`);
