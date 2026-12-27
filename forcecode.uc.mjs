@@ -9,7 +9,7 @@
   // --- src/core/urlMatcher.mjs ---
   /**
    * URL classifier and blocking matrix for Forcecode.
-   * Covers X, Facebook, Instagram, Threads, Codeforces, custom allowlists, and settings pages.
+   * Covers X, Facebook, Instagram, Threads, Reels/Watch short-form video, DMs, Codeforces, allowlists, and settings pages.
    */
 
   const SOCIAL_PLATFORMS = [
@@ -17,25 +17,25 @@
       id: "x",
       domains: ["x.com", "twitter.com"],
       dmPrefixes: ["/messages"],
-      highHookPrefixes: ["/explore", "/i/trends"],
+      reelPrefixes: [],
     },
     {
       id: "facebook",
       domains: ["facebook.com"],
       dmPrefixes: ["/messages", "/messenger"],
-      highHookPrefixes: ["/reel", "/reels", "/watch"],
+      reelPrefixes: ["/reel", "/reels", "/watch"],
     },
     {
       id: "instagram",
       domains: ["instagram.com"],
       dmPrefixes: ["/direct"],
-      highHookPrefixes: ["/reels", "/explore"],
+      reelPrefixes: ["/reels", "/reel"],
     },
     {
       id: "threads",
       domains: ["threads.net", "threads.com"],
       dmPrefixes: [],
-      highHookPrefixes: ["/search", "/activity"],
+      reelPrefixes: [],
     },
   ];
 
@@ -83,25 +83,25 @@
     const allowlist = parseAllowlist(options.allowlist);
 
     if (!rawUrl || typeof rawUrl !== "string") {
-      return { kind: "other", platform: null, multiplier: 0, hostname: "" };
+      return { kind: "other", platform: null, feedType: null, multiplier: 0, hostname: "" };
     }
 
     const trimmed = rawUrl.trim();
     const lower = trimmed.toLowerCase();
 
     if (lower.startsWith("about:preferences") || lower.startsWith("about:addons")) {
-      return { kind: "settings", platform: null, multiplier: 0, hostname: "" };
+      return { kind: "settings", platform: null, feedType: null, multiplier: 0, hostname: "" };
     }
 
     let parsed;
     try {
       parsed = new URL(trimmed);
     } catch {
-      return { kind: "other", platform: null, multiplier: 0, hostname: "" };
+      return { kind: "other", platform: null, feedType: null, multiplier: 0, hostname: "" };
     }
 
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-      return { kind: "other", platform: null, multiplier: 0, hostname: "" };
+      return { kind: "other", platform: null, feedType: null, multiplier: 0, hostname: "" };
     }
 
     const hostname = parsed.hostname.toLowerCase().replace(/\.$/, "");
@@ -109,35 +109,41 @@
 
     // Codeforces is always allowed so users can read and submit solutions.
     if (ALWAYS_ALLOWED_DOMAINS.some((d) => hostMatchesDomain(hostname, d))) {
-      return { kind: "codeforces", platform: "codeforces", multiplier: 0, hostname };
+      return {
+        kind: "codeforces",
+        platform: "codeforces",
+        feedType: null,
+        multiplier: 0,
+        hostname,
+      };
     }
 
-    // Evaluate monitored social platforms before custom allowlist so social feeds cannot be accidentally bypassed.
+    // Evaluate monitored social platforms before custom allowlist.
     for (const platform of SOCIAL_PLATFORMS) {
       if (platform.domains.some((d) => hostMatchesDomain(hostname, d))) {
         if (exemptDMs && platform.dmPrefixes.some((p) => pathMatchesPrefix(pathname, p))) {
-          return { kind: "dm", platform: platform.id, multiplier: 0, hostname };
+          return { kind: "dm", platform: platform.id, feedType: null, multiplier: 0, hostname };
         }
 
-        const isHighHook =
-          reelsMultiplier &&
-          platform.highHookPrefixes.some((p) => pathMatchesPrefix(pathname, p));
+        const isReel =
+          reelsMultiplier && platform.reelPrefixes.some((p) => pathMatchesPrefix(pathname, p));
 
         return {
           kind: "feed",
           platform: platform.id,
-          multiplier: isHighHook ? 1.5 : 1.0,
-          highHook: isHighHook,
+          feedType: isReel ? "reel" : "standard",
+          multiplier: isReel ? 2.2 : 1.0,
+          highHook: isReel,
           hostname,
         };
       }
     }
 
     if (allowlist.some((d) => hostMatchesDomain(hostname, d))) {
-      return { kind: "allowlisted", platform: null, multiplier: 0, hostname };
+      return { kind: "allowlisted", platform: null, feedType: null, multiplier: 0, hostname };
     }
 
-    return { kind: "other", platform: null, multiplier: 0, hostname };
+    return { kind: "other", platform: null, feedType: null, multiplier: 0, hostname };
   }
 
   /**
@@ -498,12 +504,21 @@
 
   // --- src/core/heatMeter.mjs ---
   /**
-   * Activity-gated Heat Meter, Hard Focus Mode, and Emergency Pause state machine.
+   * Heat Meter v2 — Activity-gated, scroll-aware, session-momentum, and dwell-gated re-check engine.
    */
 
   const EMERGENCY_PHRASE = "I am pausing Forcecode for an urgent non-social task";
   const EMERGENCY_WAIT_SECONDS = 60;
   const EMERGENCY_PAUSE_MS = 15 * 60 * 1000;
+
+  const HEAT_RATES = Object.freeze({
+    reading: 0.35, // < 150px scroll in 15s (reading 1 post or typing in FB floating chat)
+    quickRest: 0.7, // first 2 min of active scrolling
+    scrolling: 1.0, // minutes 2-5 of active scrolling
+    trance: 1.35, // 5+ min continuous active scrolling
+    reels: 2.2, // Reels / Watch short-form video base
+    flicking: 3.0, // Reels / Watch rapid flicking (>= 3 switches/min)
+  });
 
   const DEFAULT_CONFIG = Object.freeze({
     handle: "",
@@ -516,10 +531,19 @@
     idleSeconds: 30,
     cooldownDelaySeconds: 60,
     cooldownRateFactor: 0.5,
+    // Dwell-gated compulsive re-check (stricter preset: >= 10s active OR >= 800px scroll)
     recheckWindowMs: 30 * 60 * 1000,
     recheckAwayThresholdMs: 15 * 1000,
-    recheckFreeVisits: 3,
-    recheckSpikeHeat: 8,
+    recheckCommitSeconds: 10,
+    recheckCommitScrollPx: 800,
+    recheckFreeVisits: 2,
+    recheckSpikeSchedule: [6, 10, 14], // visit 3: +6, visit 4: +10, visit 5+: +14
+    // Scroll & momentum thresholds
+    readingScrollThresholdPx: 150,
+    quickRestMaxSeconds: 120,
+    tranceMinSeconds: 300,
+    rapidFlickSwitchesPerMin: 3,
+    // Feature flags
     exemptDMs: true,
     reelsMultiplier: true,
     recheckPenalty: true,
@@ -540,7 +564,10 @@
       ...DEFAULT_CONFIG,
       ...partial,
       handle: String(partial.handle ?? DEFAULT_CONFIG.handle).trim(),
-      dailyEnabled: partial.dailyEnabled !== undefined ? Boolean(partial.dailyEnabled) : DEFAULT_CONFIG.dailyEnabled,
+      dailyEnabled:
+        partial.dailyEnabled !== undefined
+          ? Boolean(partial.dailyEnabled)
+          : DEFAULT_CONFIG.dailyEnabled,
       dailyMinRating: clampNum(partial.dailyMinRating, DEFAULT_CONFIG.dailyMinRating, 800, 3500),
       dailyMaxRating: clampNum(partial.dailyMaxRating, DEFAULT_CONFIG.dailyMaxRating, 800, 3500),
       lockMinRating: clampNum(partial.lockMinRating, DEFAULT_CONFIG.lockMinRating, 800, 3500),
@@ -559,29 +586,57 @@
         0.1,
         5
       ),
-      exemptDMs: partial.exemptDMs !== undefined ? Boolean(partial.exemptDMs) : DEFAULT_CONFIG.exemptDMs,
+      recheckCommitSeconds: clampNum(
+        partial.recheckCommitSeconds,
+        DEFAULT_CONFIG.recheckCommitSeconds,
+        1,
+        120
+      ),
+      recheckCommitScrollPx: clampNum(
+        partial.recheckCommitScrollPx,
+        DEFAULT_CONFIG.recheckCommitScrollPx,
+        100,
+        10000
+      ),
+      exemptDMs:
+        partial.exemptDMs !== undefined ? Boolean(partial.exemptDMs) : DEFAULT_CONFIG.exemptDMs,
       reelsMultiplier:
-        partial.reelsMultiplier !== undefined ? Boolean(partial.reelsMultiplier) : DEFAULT_CONFIG.reelsMultiplier,
+        partial.reelsMultiplier !== undefined
+          ? Boolean(partial.reelsMultiplier)
+          : DEFAULT_CONFIG.reelsMultiplier,
       recheckPenalty:
-        partial.recheckPenalty !== undefined ? Boolean(partial.recheckPenalty) : DEFAULT_CONFIG.recheckPenalty,
+        partial.recheckPenalty !== undefined
+          ? Boolean(partial.recheckPenalty)
+          : DEFAULT_CONFIG.recheckPenalty,
       escalateRating:
-        partial.escalateRating !== undefined ? Boolean(partial.escalateRating) : DEFAULT_CONFIG.escalateRating,
+        partial.escalateRating !== undefined
+          ? Boolean(partial.escalateRating)
+          : DEFAULT_CONFIG.escalateRating,
       guardSettings:
-        partial.guardSettings !== undefined ? Boolean(partial.guardSettings) : DEFAULT_CONFIG.guardSettings,
+        partial.guardSettings !== undefined
+          ? Boolean(partial.guardSettings)
+          : DEFAULT_CONFIG.guardSettings,
       debugEnabled:
-        partial.debugEnabled !== undefined ? Boolean(partial.debugEnabled) : DEFAULT_CONFIG.debugEnabled,
+        partial.debugEnabled !== undefined
+          ? Boolean(partial.debugEnabled)
+          : DEFAULT_CONFIG.debugEnabled,
     };
   }
 
   function createInitialState(nowDate = new Date()) {
     const dateKey = getLocalDateKey(nowDate);
     return {
-      version: 1,
+      version: 2,
       dateKey,
       heat: 0,
       inactiveSeconds: 0,
+      continuousScrollSeconds: 0,
       wasOnFeed: false,
       lastLeftFeedAtMs: 0,
+      pendingVisitActiveSec: 0,
+      pendingVisitScrollPx: 0,
+      pendingVisitCommitted: false,
+      lastBehavior: { behavior: "idle", label: "Idle", multiplier: 0 },
       recentVisitTimestamps: [],
       locksCompletedToday: 0,
       emergencyPausesToday: 0,
@@ -633,7 +688,84 @@
   }
 
   /**
-   * Pure 1-tick transition of the Forcecode state machine.
+   * Computes the live behavioral rate profile from URL classification, content telemetry, and session momentum.
+   */
+  function computeBehaviorProfile(urlMatch, telemetry, continuousScrollSeconds, config) {
+    if (!urlMatch || urlMatch.kind !== "feed") {
+      return { behavior: "idle", label: "Idle", multiplier: 0, advancesMomentum: false };
+    }
+
+    // Short-form video feeds (Reels / Watch)
+    if (urlMatch.feedType === "reel" && config.reelsMultiplier) {
+      const switches = Number(telemetry?.reelSwitches60s || 0);
+      if (switches >= config.rapidFlickSwitchesPerMin) {
+        return {
+          behavior: "flicking",
+          label: "Rapid flicking",
+          multiplier: HEAT_RATES.flicking,
+          advancesMomentum: true,
+        };
+      }
+      return {
+        behavior: "reels",
+        label: "Reels",
+        multiplier: HEAT_RATES.reels,
+        advancesMomentum: true,
+      };
+    }
+
+    // Standard feed: if content telemetry is available and user barely scrolled (<150px in 15s),
+    // treat as slow reading or chatting in a floating popup (0.35x, does not advance trance momentum).
+    if (telemetry && Number.isFinite(telemetry.recentScrollPx15s)) {
+      if (telemetry.recentScrollPx15s < config.readingScrollThresholdPx) {
+        return {
+          behavior: "reading",
+          label: "Reading / still",
+          multiplier: HEAT_RATES.reading,
+          advancesMomentum: false,
+        };
+      }
+    }
+
+    // Active feed scrolling -> session momentum curve (quick rest -> scrolling -> trance)
+    const scrollSec = Number(continuousScrollSeconds || 0);
+    if (scrollSec < config.quickRestMaxSeconds) {
+      return {
+        behavior: "quick_rest",
+        label: "Quick rest",
+        multiplier: HEAT_RATES.quickRest,
+        advancesMomentum: true,
+      };
+    }
+    if (scrollSec >= config.tranceMinSeconds) {
+      return {
+        behavior: "trance",
+        label: "Trance",
+        multiplier: HEAT_RATES.trance,
+        advancesMomentum: true,
+      };
+    }
+    return {
+      behavior: "scrolling",
+      label: "Scrolling",
+      multiplier: HEAT_RATES.scrolling,
+      advancesMomentum: true,
+    };
+  }
+
+  function getRecheckSpikeForVisitCount(visitCount, config) {
+    if (!config.recheckPenalty || visitCount <= config.recheckFreeVisits) {
+      return 0;
+    }
+    const schedule = Array.isArray(config.recheckSpikeSchedule) && config.recheckSpikeSchedule.length
+      ? config.recheckSpikeSchedule
+      : DEFAULT_CONFIG.recheckSpikeSchedule;
+    const idx = Math.min(schedule.length - 1, visitCount - config.recheckFreeVisits - 1);
+    return schedule[idx];
+  }
+
+  /**
+   * Pure 1-tick transition of the Forcecode v2 state machine.
    */
   function tickState(prevState, sample, rawConfig = {}) {
     const config = normalizeConfig(rawConfig);
@@ -643,8 +775,8 @@
     const todayKey = getLocalDateKey(nowDate);
     const events = [];
 
-    // Deep-enough clone of mutable top-level slices
     let state = {
+      ...createInitialState(nowDate),
       ...prevState,
       recentVisitTimestamps: Array.isArray(prevState.recentVisitTimestamps)
         ? [...prevState.recentVisitTimestamps]
@@ -663,7 +795,7 @@
       events.push("daily_rollover");
     }
 
-    // Handle Emergency Pause expiration -> resume Hard Focus Mode with the same problem
+    // Emergency Pause expiration -> resume Hard Focus Mode with the same problem
     if (
       state.lock.active &&
       state.lock.emergencyPauseUntilMs > 0 &&
@@ -676,10 +808,17 @@
     const mode = getEffectiveMode(state, config, nowMs);
     if (mode !== "active") {
       state.wasOnFeed = false;
-      return { state, mode, events, isActivelyDoomscrolling: false };
+      state.lastBehavior = { behavior: "idle", label: "Idle", multiplier: 0 };
+      return {
+        state,
+        mode,
+        events,
+        isActivelyDoomscrolling: false,
+        behaviorProfile: state.lastBehavior,
+      };
     }
 
-    // Prune compulsive-check visits outside the rolling window
+    // Prune compulsive-check visits outside the rolling 30m window
     state.recentVisitTimestamps = state.recentVisitTimestamps.filter(
       (ts) => nowMs - ts <= config.recheckWindowMs
     );
@@ -696,30 +835,66 @@
     const baseRatePerSec = 100 / (config.maxMinutes * 60);
 
     if (isActivelyDoomscrolling) {
-      // Detect a fresh return to a social feed after being away >= recheckAwayThresholdMs
+      const telemetry = sample.telemetry || null;
+
+      // Entering a social feed after being away >= recheckAwayThresholdMs starts a pending dwell-gated visit
       if (!state.wasOnFeed) {
         const awayDuration =
           state.lastLeftFeedAtMs > 0 ? nowMs - state.lastLeftFeedAtMs : Infinity;
         if (awayDuration >= config.recheckAwayThresholdMs) {
-          state.recentVisitTimestamps.push(nowMs);
-          if (
-            config.recheckPenalty &&
-            state.recentVisitTimestamps.length > config.recheckFreeVisits
-          ) {
-            state.heat = Math.min(100, state.heat + config.recheckSpikeHeat);
-            events.push("recheck_spike");
-          }
+          state.pendingVisitActiveSec = 0;
+          state.pendingVisitScrollPx = 0;
+          state.pendingVisitCommitted = false;
         }
         state.wasOnFeed = true;
       }
 
+      // Track dwell time & scroll distance for current visit before committing it as a re-check
+      if (!state.pendingVisitCommitted) {
+        state.pendingVisitActiveSec += deltaSec;
+        state.pendingVisitScrollPx += Math.max(0, Number(telemetry?.scrollDeltaPx || 0));
+
+        if (
+          state.pendingVisitActiveSec >= config.recheckCommitSeconds ||
+          state.pendingVisitScrollPx >= config.recheckCommitScrollPx
+        ) {
+          state.pendingVisitCommitted = true;
+          state.recentVisitTimestamps.push(nowMs);
+          events.push("visit_committed");
+
+          const spike = getRecheckSpikeForVisitCount(state.recentVisitTimestamps.length, config);
+          if (spike > 0) {
+            state.heat = Math.min(100, state.heat + spike);
+            events.push("recheck_spike");
+          }
+        }
+      }
+
+      // Compute live behavioral multiplier (reading 0.35x, quick rest 0.7x, scrolling 1.0x, trance 1.35x, reels 2.2x-3.0x)
+      const profile = computeBehaviorProfile(
+        urlMatch,
+        telemetry,
+        state.continuousScrollSeconds,
+        config
+      );
+      state.lastBehavior = {
+        behavior: profile.behavior,
+        label: profile.label,
+        multiplier: profile.multiplier,
+      };
+
+      if (profile.advancesMomentum) {
+        state.continuousScrollSeconds += deltaSec;
+      }
+
       state.inactiveSeconds = 0;
-      const gain = baseRatePerSec * urlMatch.multiplier * deltaSec;
+      const gain = baseRatePerSec * profile.multiplier * deltaSec;
       state.heat = Math.min(100, state.heat + gain);
 
       if (state.heat >= 100) {
         state.heat = 100;
         state.wasOnFeed = false;
+        state.continuousScrollSeconds = 0;
         state.lock = {
           active: true,
           problem: null,
@@ -730,15 +905,29 @@
         };
         events.push("lock_triggered");
       }
-    } else {
-      // Idle tab (e.g. left Facebook open & walked away), unfocused Zen, DM, or non-social tab -> 0 heat gain
-      if (state.wasOnFeed) {
-        state.wasOnFeed = false;
-        state.lastLeftFeedAtMs = nowMs;
-      }
 
-      state.inactiveSeconds += deltaSec;
-      if (state.inactiveSeconds >= config.cooldownDelaySeconds && state.heat > 0) {
+      return {
+        state,
+        mode: getEffectiveMode(state, config, nowMs),
+        events,
+        isActivelyDoomscrolling: true,
+        behaviorProfile: state.lastBehavior,
+      };
+    }
+
+    // Inactive (abandoned idle tab >= 30s, unfocused Zen, DM, or non-social tab) -> 0 heat gain
+    if (state.wasOnFeed) {
+      state.wasOnFeed = false;
+      state.lastLeftFeedAtMs = nowMs;
+    }
+
+    state.inactiveSeconds += deltaSec;
+    state.lastBehavior = { behavior: "idle", label: "Idle", multiplier: 0 };
+
+    if (state.inactiveSeconds >= config.cooldownDelaySeconds) {
+      // Genuine break resets session trance momentum and cools heat down
+      state.continuousScrollSeconds = 0;
+      if (state.heat > 0) {
         const drain = baseRatePerSec * config.cooldownRateFactor * deltaSec;
         state.heat = Math.max(0, state.heat - drain);
       }
@@ -748,7 +937,8 @@
       state,
       mode: getEffectiveMode(state, config, nowMs),
       events,
-      isActivelyDoomscrolling,
+      isActivelyDoomscrolling: false,
+      behaviorProfile: state.lastBehavior,
     };
   }
 
@@ -757,7 +947,12 @@
       ...state,
       heat: 0,
       inactiveSeconds: 0,
+      continuousScrollSeconds: 0,
       wasOnFeed: false,
+      pendingVisitActiveSec: 0,
+      pendingVisitScrollPx: 0,
+      pendingVisitCommitted: false,
+      lastBehavior: { behavior: "idle", label: "Idle", multiplier: 0 },
       locksCompletedToday: (state.locksCompletedToday || 0) + 1,
       lock: {
         active: false,
@@ -844,6 +1039,8 @@
     let config = readPreferences();
     let state = createInitialState(new Date());
     let cfCache = null;
+    let telemetryMod = null;
+    let lastTelemetry = null;
     let stateLoaded = false;
     let isAssigningProblem = false;
     let isVerifying = false;
@@ -1500,6 +1697,8 @@
 
       const zone = getHeatZone(state.heat);
       const showFeedHeat = mode === "active" && urlMatch.kind === "feed" && (zone === "warm" || zone === "warning");
+      const beh = state.lastBehavior || { behavior: "idle", label: "Idle", multiplier: 0 };
+      const behRateText = beh.multiplier > 0 ? `${beh.label} ${beh.multiplier}×` : beh.label;
 
       if (showFeedHeat) {
         heatEdge.dataset.visible = "true";
@@ -1516,15 +1715,16 @@
         toastText.textContent = `Hard focus resumes in ${formatDuration(leftSec)}`;
         toastActionBtn.textContent = "Open problem";
       } else if (mode === "active" && urlMatch.kind === "feed" && zone === "warning") {
-        const secsLeft = estimateSecondsToLock(state.heat, config, urlMatch.multiplier || 1);
+        const effMult = beh.multiplier > 0 ? beh.multiplier : urlMatch.multiplier || 1;
+        const secsLeft = estimateSecondsToLock(state.heat, config, effMult);
         toastEl.dataset.visible = "true";
         toastEl.dataset.tone = "danger";
-        toastText.textContent = `${Math.round(state.heat)}% heat · ${formatDuration(secsLeft)} until lock`;
+        toastText.textContent = `${Math.round(state.heat)}% · ${behRateText} · ${formatDuration(secsLeft)} left`;
         toastActionBtn.textContent = "Status";
       } else if (mode === "active" && urlMatch.kind === "feed" && zone === "warm") {
         toastEl.dataset.visible = "true";
         toastEl.dataset.tone = "warn";
-        toastText.textContent = `${Math.round(state.heat)}% heat${urlMatch.highHook ? " · 1.5×" : ""}`;
+        toastText.textContent = `${Math.round(state.heat)}% · ${behRateText}`;
         toastActionBtn.textContent = "Status";
       } else {
         toastEl.dataset.visible = "false";
@@ -1957,10 +2157,12 @@
       meterWrap.appendChild(track);
 
       const idleSec = Math.floor(getIdleTimeMs() / 1000);
+      const beh = state.lastBehavior || { label: "Idle", multiplier: 0 };
+      const behText = beh.multiplier > 0 ? `${beh.label} ${beh.multiplier}×` : beh.label;
       const liveSummary = el(
         "div",
         "fc-pop-row",
-        `Idle ${idleSec}s/${config.idleSeconds}s · ${state.recentVisitTimestamps.length} visits (30m)`
+        `${behText} · Idle ${idleSec}s/${config.idleSeconds}s · ${state.recentVisitTimestamps.length} visits (30m)`
       );
       liveSummary.id = "fc-modal-live-summary";
       meterWrap.appendChild(liveSummary);
@@ -2055,6 +2257,9 @@
       if (debugTelemetryEl) {
         const idleSec = Math.floor(getIdleTimeMs() / 1000);
         const focused = Services.focus.activeWindow === window;
+        const beh = state.lastBehavior || { behavior: "idle", multiplier: 0 };
+        const tScroll = lastTelemetry ? `${lastTelemetry.recentScrollPx15s}px` : "n/a";
+        const tReel = lastTelemetry ? `${lastTelemetry.reelSwitches60s}/m` : "n/a";
         const dailyInfo = state.daily.completed
           ? `solved (${state.daily.currentStreak}d)`
           : state.daily.problem
@@ -2064,10 +2269,15 @@
           ? problemKey(state.lock.problem) || "assigning"
           : "off";
         debugTelemetryEl.textContent =
-          `mode=${mode} | heat=${state.heat.toFixed(1)}% | idle=${idleSec}s/${config.idleSeconds}s${
+          `mode=${mode} | heat=${state.heat.toFixed(1)}% | ${beh.behavior}(${beh.multiplier}x) | idle=${idleSec}s/${config.idleSeconds}s${
             debugMockIdleMs != null ? " [SIM]" : ""
           } | focus=${focused}\n` +
-          `url=${urlMatch.kind}${urlMatch.platform ? `(${urlMatch.platform},${urlMatch.multiplier}x)` : ""} | blocked=${blocked} | daily=${dailyInfo} | lock=${lockInfo}`;
+          `url=${urlMatch.kind}${urlMatch.platform ? `(${urlMatch.platform})` : ""} | scroll15s=${tScroll} | reelSw=${tReel} | mom=${Math.round(
+            state.continuousScrollSeconds || 0
+          )}s | visit=${Math.round(state.pendingVisitActiveSec || 0)}s/${
+            config.recheckCommitSeconds
+          }s\n` +
+          `blocked=${blocked} | visits30m=${state.recentVisitTimestamps.length} | daily=${dailyInfo} | lock=${lockInfo}`;
       }
     }
 
@@ -2083,7 +2293,9 @@
       }
       if (summaryNode) {
         const idleSec = Math.floor(getIdleTimeMs() / 1000);
-        summaryNode.textContent = `Idle ${idleSec}s/${config.idleSeconds}s · ${state.recentVisitTimestamps.length} visits (30m)`;
+        const beh = state.lastBehavior || { label: "Idle", multiplier: 0 };
+        const behText = beh.multiplier > 0 ? `${beh.label} ${beh.multiplier}×` : beh.label;
+        summaryNode.textContent = `${behText} · Idle ${idleSec}s/${config.idleSeconds}s · ${state.recentVisitTimestamps.length} visits (30m)`;
       }
     }
 
@@ -2115,6 +2327,10 @@
 
       // Only the focused window (or most recent window when Zen is unfocused) advances the heat/cooldown ticker
       if (isFocusedWindow || (!Services.focus.activeWindow && isMostRecent)) {
+        const telemetry =
+          telemetryMod?.consumeTelemetryForBrowser?.(gBrowser?.selectedBrowser, nowMs) || null;
+        lastTelemetry = telemetry;
+
         const result = tickState(
           state,
           {
@@ -2124,6 +2340,7 @@
             windowHidden: Boolean(document.hidden),
             idleTimeMs: getIdleTimeMs(),
             url: getCurrentTabUrl(),
+            telemetry,
           },
           config
         );
@@ -2131,15 +2348,27 @@
         state = result.state;
 
         if (result.events.length > 0) {
-          debugLog("Events", { events: result.events, mode: result.mode, heat: Number(state.heat.toFixed(1)) }, "event");
+          debugLog(
+            "Events",
+            {
+              events: result.events,
+              mode: result.mode,
+              behavior: result.behaviorProfile?.behavior,
+              heat: Number(state.heat.toFixed(1)),
+            },
+            "event"
+          );
         } else {
-          const tickSig = `${result.mode}|${result.isActivelyDoomscrolling}|${Math.floor(state.heat / 5)}`;
+          const tickSig = `${result.mode}|${result.behaviorProfile?.behavior}|${Math.floor(state.heat / 5)}`;
           if (tickSig !== lastLoggedTickSignature) {
             lastLoggedTickSignature = tickSig;
             debugLog("Tick state", {
               mode: result.mode,
-              active: result.isActivelyDoomscrolling,
+              behavior: result.behaviorProfile?.behavior,
+              mult: result.behaviorProfile?.multiplier,
               heat: Number(state.heat.toFixed(1)),
+              scroll15s: telemetry?.recentScrollPx15s ?? null,
+              reelSw: telemetry?.reelSwitches60s ?? null,
               idleSec: Math.floor(getIdleTimeMs() / 1000),
             });
           }
@@ -2188,6 +2417,7 @@
         window.ForcecodeDebug = {
           getState: () => structuredClone(state),
           getConfig: () => structuredClone(config),
+          getTelemetry: () => (lastTelemetry ? { ...lastTelemetry } : null),
           getLogs: () => [...debugLogs],
           getCurrentUrl: getCurrentTabUrl,
           classifyCurrentUrl: () => classifyUrl(getCurrentTabUrl(), config),
@@ -2238,6 +2468,9 @@
         Services.obs.removeObserver(stateObserver, OBS_TOPIC);
         Services.prefs.removeObserver(PREF_BRANCH, prefObserver);
       } catch {}
+      try {
+        telemetryMod?.unregisterTelemetryActor?.();
+      } catch {}
       toolbarBtn?.remove();
       viewportLayer?.remove();
       debugDockEl?.remove();
@@ -2250,6 +2483,18 @@
     async function boot() {
       mountChromeUI();
       await loadStateFromDisk();
+
+      try {
+        telemetryMod = ChromeUtils.importESModule(
+          "chrome://sine/content/forcecode/telemetry-parent.sys.mjs"
+        );
+        const actorOk = telemetryMod.registerTelemetryActor();
+        debugLog("Content telemetry actor", { registered: actorOk }, actorOk ? "event" : "error");
+      } catch (err) {
+        telemetryMod = null;
+        debugLog("Content telemetry unavailable (using URL fallback)", { error: err.message });
+      }
+
       syncDebugGlobal();
       debugLog(
         "Booted Forcecode",

@@ -10,15 +10,18 @@ A **Zen Browser / Firefox Sine JS mod** that turns doomscrolling on **X, Faceboo
 - **Exempt from the Daily Gate**: DMs (`/messages`, `/messenger`, `/direct`) and all non-social websites.
 - Tracks your **Daily Streak** (`currentStreak` and `bestStreak`).
 
-### 2. Activity-Gated Heat Meter (`0%` → `100%`)
-Once today's Daily Problem is solved, social feeds unlock under a heat meter designed to tell a **quick rest** or **abandoned tab** apart from **doomscrolling**:
+### 2. Activity-Gated & Scroll-Aware Heat Meter v2 (`0%` → `100%`)
+Once today's Daily Problem is solved, social feeds unlock under a behavioral heat meter backed by a lightweight Firefox `JSWindowActor` (`telemetry-child.sys.mjs` / `telemetry-parent.sys.mjs`) on X, Facebook, Instagram, and Threads:
 
-- **Strict OS Input Idle (`30s`)**: Heat *only* rises when Zen Browser is the focused OS window, the active tab is a monitored social feed, AND OS mouse/scroll/keyboard idle time (`nsIUserIdleService.idleTime`) is `< 30s`. Leaving Facebook open and walking away adds **0 heat** (even if a video autoplays).
-- **Cooldown**: After **`60s`** of inactivity or non-social browsing, heat drains at **`0.5×`** the fill rate back to `0%`.
-- **High-Hook Multiplier (`1.5×`)**: Reels, Watch, and Explore feeds (`/reel`, `/reels`, `/watch`, `/explore`, `/i/trends`) build heat 1.5× faster.
-- **Compulsive Re-Check Penalty**: Returning to a social feed after `>= 15s` away counts as a visit in a rolling `30 min` window. Starting on your **4th visit**, each re-check adds an immediate **`+8` heat** spike.
-- **DM Exemptions (`0×`)**: `/messages`, `/messenger`, and `/direct` never add heat.
-- **Compact-Mode-Safe Warnings**: A floating pill appears at `60–84%` heat and a slim warning bar appears at `85–99%` inside the viewport (visible even in Zen Compact Mode). Click the `CF` toolbar pill (or the Debug Panel's **Modal** button) anytime to open the Forcecode panel.
+- **Strict OS Input Idle (`30s`)**: Heat *only* rises when Zen Browser is focused, the active tab is a monitored social feed, AND OS input idle time (`nsIUserIdleService.idleTime`) is `< 30s`. Leaving Facebook open and walking away adds **0 heat** (even if a video autoplays).
+- **Scroll-Aware & Short-Form Video Rates**:
+  - **Dedicated DMs** (`/messages`, `/messenger`, `/direct`): **`0×`** (also exempt from Daily Social Gate).
+  - **Reading / Still** (`< 150px` main feed scroll in 15s — e.g. slow reading or chatting in a Facebook floating popup): **`0.35×`** (does not advance trance momentum).
+  - **Session Momentum on Active Feed Scrolling**: **`0.7×`** Quick rest (first 2 min) → **`1.0×`** Scrolling (2–5 min) → **`1.35×`** Trance ramp (5+ min continuous).
+  - **Reels / Watch** (`/reel`, `/reels`, `/watch`): **`2.2×`** base, escalating to **`3.0×`** when rapid-flicking (`>= 3` video switches/min).
+- **Dwell-Gated Compulsive Re-Check**: Brief `< 10s` peeks (with `< 800px` scroll) are ignored. Once you settle in (`>= 10s` active OR `>= 800px` scrolled after being away `>= 15s`), a visit is logged in a rolling `30 min` window: visits `1–2` are free, then **`+6`** (3rd), **`+10`** (4th), **`+14`** (5th+).
+- **Cooldown**: After **`60s`** of inactivity or non-social browsing, session momentum resets and heat drains at **`0.5×`** back to `0%`.
+- **Zen-Native HUD**: A razor-thin top heat edge + quiet Zen toast shows live heat & behavior state (`Reels 2.2×`, `Trance 1.35×`, etc.), and clicking the toolbar button opens a compact Zen-native popover.
 
 ### 3. Hard Focus Mode (`100%` Heat)
 - Crossing `100%` heat enters **Hard Focus Mode**, blocking the **entire browser** except `codeforces.com` (plus any custom domains you add in Sine preferences) until you solve the assigned lock problem (default **`1600–2000`**, **1 free reroll**).

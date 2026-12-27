@@ -59,6 +59,8 @@ function initForcecodeWindow() {
   let config = readPreferences();
   let state = createInitialState(new Date());
   let cfCache = null;
+  let telemetryMod = null;
+  let lastTelemetry = null;
   let stateLoaded = false;
   let isAssigningProblem = false;
   let isVerifying = false;
@@ -715,6 +717,8 @@ function initForcecodeWindow() {
 
     const zone = getHeatZone(state.heat);
     const showFeedHeat = mode === "active" && urlMatch.kind === "feed" && (zone === "warm" || zone === "warning");
+    const beh = state.lastBehavior || { behavior: "idle", label: "Idle", multiplier: 0 };
+    const behRateText = beh.multiplier > 0 ? `${beh.label} ${beh.multiplier}×` : beh.label;
 
     if (showFeedHeat) {
       heatEdge.dataset.visible = "true";
@@ -731,15 +735,16 @@ function initForcecodeWindow() {
       toastText.textContent = `Hard focus resumes in ${formatDuration(leftSec)}`;
       toastActionBtn.textContent = "Open problem";
     } else if (mode === "active" && urlMatch.kind === "feed" && zone === "warning") {
-      const secsLeft = estimateSecondsToLock(state.heat, config, urlMatch.multiplier || 1);
+      const effMult = beh.multiplier > 0 ? beh.multiplier : urlMatch.multiplier || 1;
+      const secsLeft = estimateSecondsToLock(state.heat, config, effMult);
       toastEl.dataset.visible = "true";
       toastEl.dataset.tone = "danger";
-      toastText.textContent = `${Math.round(state.heat)}% heat · ${formatDuration(secsLeft)} until lock`;
+      toastText.textContent = `${Math.round(state.heat)}% · ${behRateText} · ${formatDuration(secsLeft)} left`;
       toastActionBtn.textContent = "Status";
     } else if (mode === "active" && urlMatch.kind === "feed" && zone === "warm") {
       toastEl.dataset.visible = "true";
       toastEl.dataset.tone = "warn";
-      toastText.textContent = `${Math.round(state.heat)}% heat${urlMatch.highHook ? " · 1.5×" : ""}`;
+      toastText.textContent = `${Math.round(state.heat)}% · ${behRateText}`;
       toastActionBtn.textContent = "Status";
     } else {
       toastEl.dataset.visible = "false";
@@ -1172,10 +1177,12 @@ function initForcecodeWindow() {
     meterWrap.appendChild(track);
 
     const idleSec = Math.floor(getIdleTimeMs() / 1000);
+    const beh = state.lastBehavior || { label: "Idle", multiplier: 0 };
+    const behText = beh.multiplier > 0 ? `${beh.label} ${beh.multiplier}×` : beh.label;
     const liveSummary = el(
       "div",
       "fc-pop-row",
-      `Idle ${idleSec}s/${config.idleSeconds}s · ${state.recentVisitTimestamps.length} visits (30m)`
+      `${behText} · Idle ${idleSec}s/${config.idleSeconds}s · ${state.recentVisitTimestamps.length} visits (30m)`
     );
     liveSummary.id = "fc-modal-live-summary";
     meterWrap.appendChild(liveSummary);
@@ -1270,6 +1277,9 @@ function initForcecodeWindow() {
     if (debugTelemetryEl) {
       const idleSec = Math.floor(getIdleTimeMs() / 1000);
       const focused = Services.focus.activeWindow === window;
+      const beh = state.lastBehavior || { behavior: "idle", multiplier: 0 };
+      const tScroll = lastTelemetry ? `${lastTelemetry.recentScrollPx15s}px` : "n/a";
+      const tReel = lastTelemetry ? `${lastTelemetry.reelSwitches60s}/m` : "n/a";
       const dailyInfo = state.daily.completed
         ? `solved (${state.daily.currentStreak}d)`
         : state.daily.problem
@@ -1279,10 +1289,15 @@ function initForcecodeWindow() {
         ? problemKey(state.lock.problem) || "assigning"
         : "off";
       debugTelemetryEl.textContent =
-        `mode=${mode} | heat=${state.heat.toFixed(1)}% | idle=${idleSec}s/${config.idleSeconds}s${
+        `mode=${mode} | heat=${state.heat.toFixed(1)}% | ${beh.behavior}(${beh.multiplier}x) | idle=${idleSec}s/${config.idleSeconds}s${
           debugMockIdleMs != null ? " [SIM]" : ""
         } | focus=${focused}\n` +
-        `url=${urlMatch.kind}${urlMatch.platform ? `(${urlMatch.platform},${urlMatch.multiplier}x)` : ""} | blocked=${blocked} | daily=${dailyInfo} | lock=${lockInfo}`;
+        `url=${urlMatch.kind}${urlMatch.platform ? `(${urlMatch.platform})` : ""} | scroll15s=${tScroll} | reelSw=${tReel} | mom=${Math.round(
+          state.continuousScrollSeconds || 0
+        )}s | visit=${Math.round(state.pendingVisitActiveSec || 0)}s/${
+          config.recheckCommitSeconds
+        }s\n` +
+        `blocked=${blocked} | visits30m=${state.recentVisitTimestamps.length} | daily=${dailyInfo} | lock=${lockInfo}`;
     }
   }
 
@@ -1298,7 +1313,9 @@ function initForcecodeWindow() {
     }
     if (summaryNode) {
       const idleSec = Math.floor(getIdleTimeMs() / 1000);
-      summaryNode.textContent = `Idle ${idleSec}s/${config.idleSeconds}s · ${state.recentVisitTimestamps.length} visits (30m)`;
+      const beh = state.lastBehavior || { label: "Idle", multiplier: 0 };
+      const behText = beh.multiplier > 0 ? `${beh.label} ${beh.multiplier}×` : beh.label;
+      summaryNode.textContent = `${behText} · Idle ${idleSec}s/${config.idleSeconds}s · ${state.recentVisitTimestamps.length} visits (30m)`;
     }
   }
 
@@ -1330,6 +1347,10 @@ function initForcecodeWindow() {
 
     // Only the focused window (or most recent window when Zen is unfocused) advances the heat/cooldown ticker
     if (isFocusedWindow || (!Services.focus.activeWindow && isMostRecent)) {
+      const telemetry =
+        telemetryMod?.consumeTelemetryForBrowser?.(gBrowser?.selectedBrowser, nowMs) || null;
+      lastTelemetry = telemetry;
+
       const result = tickState(
         state,
         {
@@ -1339,6 +1360,7 @@ function initForcecodeWindow() {
           windowHidden: Boolean(document.hidden),
           idleTimeMs: getIdleTimeMs(),
           url: getCurrentTabUrl(),
+          telemetry,
         },
         config
       );
@@ -1346,15 +1368,27 @@ function initForcecodeWindow() {
       state = result.state;
 
       if (result.events.length > 0) {
-        debugLog("Events", { events: result.events, mode: result.mode, heat: Number(state.heat.toFixed(1)) }, "event");
+        debugLog(
+          "Events",
+          {
+            events: result.events,
+            mode: result.mode,
+            behavior: result.behaviorProfile?.behavior,
+            heat: Number(state.heat.toFixed(1)),
+          },
+          "event"
+        );
       } else {
-        const tickSig = `${result.mode}|${result.isActivelyDoomscrolling}|${Math.floor(state.heat / 5)}`;
+        const tickSig = `${result.mode}|${result.behaviorProfile?.behavior}|${Math.floor(state.heat / 5)}`;
         if (tickSig !== lastLoggedTickSignature) {
           lastLoggedTickSignature = tickSig;
           debugLog("Tick state", {
             mode: result.mode,
-            active: result.isActivelyDoomscrolling,
+            behavior: result.behaviorProfile?.behavior,
+            mult: result.behaviorProfile?.multiplier,
             heat: Number(state.heat.toFixed(1)),
+            scroll15s: telemetry?.recentScrollPx15s ?? null,
+            reelSw: telemetry?.reelSwitches60s ?? null,
             idleSec: Math.floor(getIdleTimeMs() / 1000),
           });
         }
@@ -1403,6 +1437,7 @@ function initForcecodeWindow() {
       window.ForcecodeDebug = {
         getState: () => structuredClone(state),
         getConfig: () => structuredClone(config),
+        getTelemetry: () => (lastTelemetry ? { ...lastTelemetry } : null),
         getLogs: () => [...debugLogs],
         getCurrentUrl: getCurrentTabUrl,
         classifyCurrentUrl: () => classifyUrl(getCurrentTabUrl(), config),
@@ -1453,6 +1488,9 @@ function initForcecodeWindow() {
       Services.obs.removeObserver(stateObserver, OBS_TOPIC);
       Services.prefs.removeObserver(PREF_BRANCH, prefObserver);
     } catch {}
+    try {
+      telemetryMod?.unregisterTelemetryActor?.();
+    } catch {}
     toolbarBtn?.remove();
     viewportLayer?.remove();
     debugDockEl?.remove();
@@ -1465,6 +1503,18 @@ function initForcecodeWindow() {
   async function boot() {
     mountChromeUI();
     await loadStateFromDisk();
+
+    try {
+      telemetryMod = ChromeUtils.importESModule(
+        "chrome://sine/content/forcecode/telemetry-parent.sys.mjs"
+      );
+      const actorOk = telemetryMod.registerTelemetryActor();
+      debugLog("Content telemetry actor", { registered: actorOk }, actorOk ? "event" : "error");
+    } catch (err) {
+      telemetryMod = null;
+      debugLog("Content telemetry unavailable (using URL fallback)", { error: err.message });
+    }
+
     syncDebugGlobal();
     debugLog(
       "Booted Forcecode",

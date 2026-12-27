@@ -1,6 +1,6 @@
 /**
  * URL classifier and blocking matrix for Forcecode.
- * Covers X, Facebook, Instagram, Threads, Codeforces, custom allowlists, and settings pages.
+ * Covers X, Facebook, Instagram, Threads, Reels/Watch short-form video, DMs, Codeforces, allowlists, and settings pages.
  */
 
 const SOCIAL_PLATFORMS = [
@@ -8,25 +8,25 @@ const SOCIAL_PLATFORMS = [
     id: "x",
     domains: ["x.com", "twitter.com"],
     dmPrefixes: ["/messages"],
-    highHookPrefixes: ["/explore", "/i/trends"],
+    reelPrefixes: [],
   },
   {
     id: "facebook",
     domains: ["facebook.com"],
     dmPrefixes: ["/messages", "/messenger"],
-    highHookPrefixes: ["/reel", "/reels", "/watch"],
+    reelPrefixes: ["/reel", "/reels", "/watch"],
   },
   {
     id: "instagram",
     domains: ["instagram.com"],
     dmPrefixes: ["/direct"],
-    highHookPrefixes: ["/reels", "/explore"],
+    reelPrefixes: ["/reels", "/reel"],
   },
   {
     id: "threads",
     domains: ["threads.net", "threads.com"],
     dmPrefixes: [],
-    highHookPrefixes: ["/search", "/activity"],
+    reelPrefixes: [],
   },
 ];
 
@@ -74,25 +74,25 @@ export function classifyUrl(rawUrl, options = {}) {
   const allowlist = parseAllowlist(options.allowlist);
 
   if (!rawUrl || typeof rawUrl !== "string") {
-    return { kind: "other", platform: null, multiplier: 0, hostname: "" };
+    return { kind: "other", platform: null, feedType: null, multiplier: 0, hostname: "" };
   }
 
   const trimmed = rawUrl.trim();
   const lower = trimmed.toLowerCase();
 
   if (lower.startsWith("about:preferences") || lower.startsWith("about:addons")) {
-    return { kind: "settings", platform: null, multiplier: 0, hostname: "" };
+    return { kind: "settings", platform: null, feedType: null, multiplier: 0, hostname: "" };
   }
 
   let parsed;
   try {
     parsed = new URL(trimmed);
   } catch {
-    return { kind: "other", platform: null, multiplier: 0, hostname: "" };
+    return { kind: "other", platform: null, feedType: null, multiplier: 0, hostname: "" };
   }
 
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-    return { kind: "other", platform: null, multiplier: 0, hostname: "" };
+    return { kind: "other", platform: null, feedType: null, multiplier: 0, hostname: "" };
   }
 
   const hostname = parsed.hostname.toLowerCase().replace(/\.$/, "");
@@ -100,35 +100,41 @@ export function classifyUrl(rawUrl, options = {}) {
 
   // Codeforces is always allowed so users can read and submit solutions.
   if (ALWAYS_ALLOWED_DOMAINS.some((d) => hostMatchesDomain(hostname, d))) {
-    return { kind: "codeforces", platform: "codeforces", multiplier: 0, hostname };
+    return {
+      kind: "codeforces",
+      platform: "codeforces",
+      feedType: null,
+      multiplier: 0,
+      hostname,
+    };
   }
 
-  // Evaluate monitored social platforms before custom allowlist so social feeds cannot be accidentally bypassed.
+  // Evaluate monitored social platforms before custom allowlist.
   for (const platform of SOCIAL_PLATFORMS) {
     if (platform.domains.some((d) => hostMatchesDomain(hostname, d))) {
       if (exemptDMs && platform.dmPrefixes.some((p) => pathMatchesPrefix(pathname, p))) {
-        return { kind: "dm", platform: platform.id, multiplier: 0, hostname };
+        return { kind: "dm", platform: platform.id, feedType: null, multiplier: 0, hostname };
       }
 
-      const isHighHook =
-        reelsMultiplier &&
-        platform.highHookPrefixes.some((p) => pathMatchesPrefix(pathname, p));
+      const isReel =
+        reelsMultiplier && platform.reelPrefixes.some((p) => pathMatchesPrefix(pathname, p));
 
       return {
         kind: "feed",
         platform: platform.id,
-        multiplier: isHighHook ? 1.5 : 1.0,
-        highHook: isHighHook,
+        feedType: isReel ? "reel" : "standard",
+        multiplier: isReel ? 2.2 : 1.0,
+        highHook: isReel,
         hostname,
       };
     }
   }
 
   if (allowlist.some((d) => hostMatchesDomain(hostname, d))) {
-    return { kind: "allowlisted", platform: null, multiplier: 0, hostname };
+    return { kind: "allowlisted", platform: null, feedType: null, multiplier: 0, hostname };
   }
 
-  return { kind: "other", platform: null, multiplier: 0, hostname };
+  return { kind: "other", platform: null, feedType: null, multiplier: 0, hostname };
 }
 
 /**

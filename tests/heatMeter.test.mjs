@@ -23,7 +23,7 @@ function makeActiveState(startMs) {
 
 const BASE_CONFIG = {
   handle: "tourist",
-  maxMinutes: 10, // +10 heat/min = 0.16667 heat/sec
+  maxMinutes: 10, // +10 heat/min at 1.0x
   idleSeconds: 30,
   cooldownDelaySeconds: 60,
   cooldownRateFactor: 0.5,
@@ -37,11 +37,84 @@ test("starts in setup mode without handle, daily_gate when daily is unsolved", (
   assert.equal(getEffectiveMode(st, BASE_CONFIG, nowMs), "daily_gate");
 });
 
+test("not scrolling on facebook.com (floating chat / slow reading) heats at 0.35x and does not advance trance momentum", () => {
+  let nowMs = Date.parse("2026-12-28T10:00:00");
+  let state = makeActiveState(nowMs);
+
+  for (let i = 0; i < 60; i++) {
+    nowMs += 1000;
+    const res = tickState(
+      state,
+      {
+        nowMs,
+        deltaSec: 1,
+        windowFocused: true,
+        windowHidden: false,
+        idleTimeMs: 1000,
+        url: "https://www.facebook.com/",
+        telemetry: { scrollDeltaPx: 0, recentScrollPx15s: 0, reelSwitches60s: 0 },
+      },
+      BASE_CONFIG
+    );
+    state = res.state;
+    assert.equal(res.behaviorProfile.behavior, "reading");
+    assert.equal(res.behaviorProfile.multiplier, 0.35);
+  }
+
+  // 1 min at 0.35x of 10 heat/min = 3.5 heat, continuousScrollSeconds stays 0
+  assert.ok(Math.abs(state.heat - 3.5) < 0.01, `expected ~3.5 heat, got ${state.heat}`);
+  assert.equal(state.continuousScrollSeconds, 0);
+});
+
+test("session momentum ramps from 0.7x quick rest -> 1.0x scrolling -> 1.35x trance after 5m", () => {
+  let nowMs = Date.parse("2026-12-28T10:00:00");
+  let state = makeActiveState(nowMs);
+  const scrollingTelemetry = { scrollDeltaPx: 60, recentScrollPx15s: 600, reelSwitches60s: 0 };
+
+  const tickOnce = () => {
+    nowMs += 1000;
+    const res = tickState(
+      state,
+      {
+        nowMs,
+        deltaSec: 1,
+        windowFocused: true,
+        windowHidden: false,
+        idleTimeMs: 500,
+        url: "https://x.com/home",
+        telemetry: scrollingTelemetry,
+      },
+      BASE_CONFIG
+    );
+    state = res.state;
+    return res;
+  };
+
+  // First 120s -> quick_rest (0.7x)
+  let r = tickOnce();
+  assert.equal(r.behaviorProfile.behavior, "quick_rest");
+  assert.equal(r.behaviorProfile.multiplier, 0.7);
+  for (let i = 1; i < 120; i++) r = tickOnce();
+  assert.ok(Math.abs(state.heat - 14) < 0.05, `expected ~14 heat after 2m at 0.7x, got ${state.heat}`);
+
+  // Next 180s (2m -> 5m) -> scrolling (1.0x)
+  r = tickOnce();
+  assert.equal(r.behaviorProfile.behavior, "scrolling");
+  assert.equal(r.behaviorProfile.multiplier, 1.0);
+  for (let i = 1; i < 180; i++) r = tickOnce();
+  assert.ok(Math.abs(state.heat - 44) < 0.05, `expected ~44 heat after 5m, got ${state.heat}`);
+
+  // Past 300s (5m+) -> trance (1.35x)
+  r = tickOnce();
+  assert.equal(r.behaviorProfile.behavior, "trance");
+  assert.equal(r.behaviorProfile.multiplier, 1.35);
+});
+
 test("leaving Facebook open with no OS activity (>= 30s idle) adds 0 heat and cools down", () => {
   let nowMs = Date.parse("2026-12-28T10:00:00");
   let state = makeActiveState(nowMs);
 
-  // Actively scroll Facebook for 60s -> +10 heat
+  // Actively scroll Facebook for 60s (quick_rest 0.7x -> +7 heat)
   for (let i = 0; i < 60; i++) {
     nowMs += 1000;
     const res = tickState(
@@ -53,14 +126,15 @@ test("leaving Facebook open with no OS activity (>= 30s idle) adds 0 heat and co
         windowHidden: false,
         idleTimeMs: 2000,
         url: "https://www.facebook.com/",
+        telemetry: { scrollDeltaPx: 80, recentScrollPx15s: 600, reelSwitches60s: 0 },
       },
       BASE_CONFIG
     );
     state = res.state;
   }
-  assert.ok(Math.abs(state.heat - 10) < 0.01, `expected ~10 heat, got ${state.heat}`);
+  assert.ok(Math.abs(state.heat - 7) < 0.02, `expected ~7 heat, got ${state.heat}`);
 
-  // User leaves Facebook open and walks away (OS idle >= 30s) for 60s -> 0 heat gained, holds during cooldown delay
+  // User leaves Facebook open and walks away (OS idle >= 30s) for 59s -> 0 heat gained
   const heatBeforeAway = state.heat;
   for (let i = 0; i < 59; i++) {
     nowMs += 1000;
@@ -81,8 +155,8 @@ test("leaving Facebook open with no OS activity (>= 30s idle) adds 0 heat and co
   }
   assert.equal(state.heat, heatBeforeAway);
 
-  // Stay away 120 more seconds -> cools down at 0.5x (-5 heat/min -> drains 10 heat back to 0)
-  for (let i = 0; i < 121; i++) {
+  // Stay away 90 more seconds -> cools down at 0.5x (-5 heat/min) back to 0 and resets momentum
+  for (let i = 0; i < 95; i++) {
     nowMs += 1000;
     const res = tickState(
       state,
@@ -99,11 +173,12 @@ test("leaving Facebook open with no OS activity (>= 30s idle) adds 0 heat and co
     state = res.state;
   }
   assert.equal(state.heat, 0);
+  assert.equal(state.continuousScrollSeconds, 0);
 });
 
 test("unfocused Zen window on Facebook adds 0 heat", () => {
   const nowMs = Date.parse("2026-12-28T10:00:00");
-  let state = makeActiveState(nowMs);
+  const state = makeActiveState(nowMs);
 
   const res = tickState(
     state,
@@ -121,23 +196,43 @@ test("unfocused Zen window on Facebook adds 0 heat", () => {
   assert.equal(res.isActivelyDoomscrolling, false);
 });
 
-test("Reels 1.5x multiplier heats faster and triggers Hard Focus Mode at 100", () => {
+test("Reels heats at 2.2x base and escalates to 3.0x when rapid-flicking (>= 3 switches/min)", () => {
   let nowMs = Date.parse("2026-12-28T10:00:00");
   let state = makeActiveState(nowMs);
 
-  // 10 min base at 1.5x = 400 seconds to hit 100
+  // 1s on Reels with 1 switch -> 2.2x
+  nowMs += 1000;
+  let res = tickState(
+    state,
+    {
+      nowMs,
+      deltaSec: 1,
+      windowFocused: true,
+      windowHidden: false,
+      idleTimeMs: 200,
+      url: "https://www.instagram.com/reels/12345/",
+      telemetry: { scrollDeltaPx: 0, recentScrollPx15s: 0, reelSwitches60s: 1 },
+    },
+    BASE_CONFIG
+  );
+  state = res.state;
+  assert.equal(res.behaviorProfile.behavior, "reels");
+  assert.equal(res.behaviorProfile.multiplier, 2.2);
+
+  // Rapid flicking (>= 3 switches/min) -> 3.0x -> locks in ~200s
   let lockedAtSec = -1;
-  for (let sec = 1; sec <= 405; sec++) {
+  for (let sec = 2; sec <= 210; sec++) {
     nowMs += 1000;
-    const res = tickState(
+    res = tickState(
       state,
       {
         nowMs,
         deltaSec: 1,
         windowFocused: true,
         windowHidden: false,
-        idleTimeMs: 500,
+        idleTimeMs: 200,
         url: "https://www.instagram.com/reels/12345/",
+        telemetry: { scrollDeltaPx: 0, recentScrollPx15s: 0, reelSwitches60s: 4 },
       },
       BASE_CONFIG
     );
@@ -147,37 +242,39 @@ test("Reels 1.5x multiplier heats faster and triggers Hard Focus Mode at 100", (
       break;
     }
   }
-  assert.equal(lockedAtSec, 400);
+  assert.equal(res.behaviorProfile.behavior, "flicking");
+  assert.equal(res.behaviorProfile.multiplier, 3.0);
+  assert.ok(lockedAtSec > 190 && lockedAtSec <= 202, `expected lock around ~200s, got ${lockedAtSec}`);
   assert.equal(state.lock.active, true);
-  assert.equal(getEffectiveMode(state, BASE_CONFIG, nowMs), "hard_focus_lock");
 });
 
-test("compulsive re-checking adds +8 heat spike starting on 4th visit within 30 min", () => {
+test("dwell-gated re-checks ignore brief <10s peeks and escalate +6/+10/+14 on committed visits 3/4/5", () => {
   let nowMs = Date.parse("2026-12-28T10:00:00");
   let state = makeActiveState(nowMs);
-  let spikeCount = 0;
 
-  for (let visit = 1; visit <= 4; visit++) {
-    // Visit X for 1s
+  // 4 brief 5-second peeks with little scroll -> 0 committed visits, 0 spikes!
+  for (let peek = 0; peek < 4; peek++) {
+    for (let s = 0; s < 5; s++) {
+      nowMs += 1000;
+      const res = tickState(
+        state,
+        {
+          nowMs,
+          deltaSec: 1,
+          windowFocused: true,
+          windowHidden: false,
+          idleTimeMs: 0,
+          url: "https://x.com/home",
+          telemetry: { scrollDeltaPx: 50, recentScrollPx15s: 200, reelSwitches60s: 0 },
+        },
+        BASE_CONFIG
+      );
+      state = res.state;
+      assert.equal(res.events.includes("recheck_spike"), false);
+    }
+    // Leave for 20s
     nowMs += 1000;
-    let res = tickState(
-      state,
-      {
-        nowMs,
-        deltaSec: 1,
-        windowFocused: true,
-        windowHidden: false,
-        idleTimeMs: 0,
-        url: "https://x.com/home",
-      },
-      BASE_CONFIG
-    );
-    state = res.state;
-    if (res.events.includes("recheck_spike")) spikeCount++;
-
-    // Leave to Codeforces for 20s (>= 15s away threshold, < 60s cooldown delay)
-    nowMs += 1000;
-    res = tickState(
+    state = tickState(
       state,
       {
         nowMs,
@@ -188,37 +285,72 @@ test("compulsive re-checking adds +8 heat spike starting on 4th visit within 30 
         url: "https://codeforces.com/",
       },
       BASE_CONFIG
+    ).state;
+    nowMs += 20000;
+  }
+  assert.equal(state.recentVisitTimestamps.length, 0);
+
+  // Now do 5 committed visits (each scrolls >= 800px on second 1 or stays 10s) -> spikes on 3rd (+6), 4th (+10), 5th (+14)
+  const observedSpikes = [];
+  for (let visit = 1; visit <= 5; visit++) {
+    const heatBefore = state.heat;
+    nowMs += 1000;
+    const res = tickState(
+      state,
+      {
+        nowMs,
+        deltaSec: 1,
+        windowFocused: true,
+        windowHidden: false,
+        idleTimeMs: 0,
+        url: "https://x.com/home",
+        telemetry: { scrollDeltaPx: 850, recentScrollPx15s: 850, reelSwitches60s: 0 },
+      },
+      BASE_CONFIG
     );
     state = res.state;
+    if (res.events.includes("recheck_spike")) {
+      // Subtract the tiny 1s base gain (~0.1167) to inspect spike magnitude
+      observedSpikes.push(Math.round(state.heat - heatBefore));
+    }
+    // Leave for 20s
+    nowMs += 1000;
+    state = tickState(
+      state,
+      {
+        nowMs,
+        deltaSec: 1,
+        windowFocused: true,
+        windowHidden: false,
+        idleTimeMs: 0,
+        url: "https://codeforces.com/",
+      },
+      BASE_CONFIG
+    ).state;
     nowMs += 20000;
   }
 
-  assert.equal(spikeCount, 1);
-  assert.ok(state.heat >= 8, `expected >= 8 heat after 4th visit spike, got ${state.heat}`);
+  assert.equal(state.recentVisitTimestamps.length, 5);
+  assert.deepEqual(observedSpikes, [6, 10, 14]);
 });
 
-test("Emergency Pause requires 60s wait + exact phrase and auto-resumes Hard Focus after 15m", () => {
+test("Emergency Pause requires 60s wait (or custom 3s debug wait) + exact phrase and auto-resumes after 15m", () => {
   let nowMs = Date.parse("2026-12-28T10:00:00");
   let state = makeActiveState(nowMs);
   state.lock.active = true;
   state.lock.assignedAtSec = Math.floor(nowMs / 1000);
 
-  // Too early (prod 60s wait)
   assert.equal(startEmergencyPause(state, EMERGENCY_PHRASE, 30, nowMs).ok, false);
-  // Debug fast 3s wait succeeds at 3s with exact phrase, still rejects wrong phrase
   assert.equal(startEmergencyPause(state, EMERGENCY_PHRASE, 2, nowMs, 3).ok, false);
   assert.equal(startEmergencyPause(state, "wrong phrase", 3, nowMs, 3).ok, false);
   assert.equal(startEmergencyPause(state, EMERGENCY_PHRASE, 3, nowMs, 3).ok, true);
-  // Wrong phrase
   assert.equal(startEmergencyPause(state, "wrong phrase", EMERGENCY_WAIT_SECONDS, nowMs).ok, false);
 
-  // Valid pause
   const paused = startEmergencyPause(state, EMERGENCY_PHRASE, EMERGENCY_WAIT_SECONDS, nowMs);
   assert.equal(paused.ok, true);
   state = paused.state;
   assert.equal(getEffectiveMode(state, BASE_CONFIG, nowMs + 1000), "emergency_pause");
 
-  // After 15 minutes -> Hard Focus Mode resumes automatically
   const afterPauseMs = nowMs + EMERGENCY_PAUSE_MS + 1000;
   const resumed = tickState(
     state,
@@ -236,10 +368,11 @@ test("Emergency Pause requires 60s wait + exact phrase and auto-resumes Hard Foc
   assert.equal(resumed.mode, "hard_focus_lock");
 });
 
-test("completing a lock resets heat and escalates same-day lock rating by +100", () => {
+test("completing a lock resets heat, momentum, and escalates same-day lock rating by +100", () => {
   const nowMs = Date.parse("2026-12-28T10:00:00");
   let state = makeActiveState(nowMs);
   state.heat = 100;
+  state.continuousScrollSeconds = 400;
   state.lock.active = true;
 
   const cfg = { ...BASE_CONFIG, lockMinRating: 1600, lockMaxRating: 2000, escalateRating: true };
@@ -247,6 +380,7 @@ test("completing a lock resets heat and escalates same-day lock rating by +100",
 
   state = completeLock(state);
   assert.equal(state.heat, 0);
+  assert.equal(state.continuousScrollSeconds, 0);
   assert.equal(state.lock.active, false);
   assert.equal(state.locksCompletedToday, 1);
   assert.deepEqual(getEscalatedLockRatingRange(state, cfg), { minRating: 1700, maxRating: 2100 });

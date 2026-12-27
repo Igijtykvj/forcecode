@@ -64,13 +64,13 @@
   },
   {
     "type": "checkbox",
-    "label": "1.5x heat speed on Reels, Watch, and Explore feeds",
+    "label": "Short-form video boost (2.2x on Reels/Watch, 3.0x when rapid-flicking)",
     "property": "forcecode.heat.reelsMultiplier",
     "defaultValue": true
   },
   {
     "type": "checkbox",
-    "label": "Compulsive re-check penalty (+8 heat from 4th visit within 30 min)",
+    "label": "Dwell-gated re-check penalty (+6/+10/+14 from 3rd committed visit in 30m)",
     "property": "forcecode.heat.recheckPenalty",
     "defaultValue": true
   },
