@@ -45,6 +45,7 @@
 
 #tabbrowser-tabbox {
   position: relative !important;
+  isolation: isolate;
 }
 
 /* Native Zen toolbar button */
@@ -285,12 +286,12 @@
 
 .fc-curtain-main {
   width: 100%;
-  max-width: 580px;
-  margin: auto;
-  padding: 24px 0;
+  max-width: 780px;
+  margin: 0 auto;
+  padding: 20px 0 28px;
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 16px;
 }
 
 .fc-eyebrow {
@@ -450,6 +451,323 @@
 .fc-curtain-foot {
   font-size: 12px;
   color: var(--fc-fg-subtle);
+}
+
+/* ==========================================================================
+   In-Overlay Codeforces Problem Reader (Zen-native monochrome editorial)
+   ========================================================================== */
+.fc-statement-pane {
+  margin-top: 6px;
+  padding: 20px 22px;
+  border-radius: var(--fc-radius);
+  background: color-mix(in srgb, var(--fc-surface) 72%, transparent);
+  border: 1px solid var(--fc-hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--fc-fg);
+  user-select: text;
+}
+
+.fc-statement-loading {
+  font-size: 13px;
+  color: var(--fc-fg-muted);
+  padding: 8px 0;
+}
+
+.fc-statement-notice {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: var(--fc-radius-sm);
+  background: color-mix(in srgb, var(--fc-fg) 4%, transparent);
+  border: 1px solid var(--fc-hairline-strong);
+  font-size: 13px;
+  color: var(--fc-fg-muted);
+}
+
+.fc-statement-notice-title {
+  font-weight: 600;
+  color: var(--fc-fg);
+}
+
+.fc-stmt-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--fc-hairline);
+  font-family: var(--fc-mono);
+  font-size: 12px;
+  color: var(--fc-fg-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.fc-stmt-badge {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--fc-fg) 8%, transparent);
+  color: var(--fc-fg);
+  font-weight: 600;
+  font-size: 11px;
+}
+
+.fc-stmt-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.fc-stmt-section[data-kind="epigraph"] {
+  padding-left: 14px;
+  border-left: 2px solid var(--fc-hairline-strong);
+  color: var(--fc-fg-muted);
+  font-style: italic;
+}
+
+.fc-stmt-section-title {
+  margin: 4px 0 0;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--fc-fg-muted);
+}
+
+.fc-stmt-section p {
+  margin: 0;
+}
+
+.fc-stmt-section ul,
+.fc-stmt-section ol {
+  margin: 0;
+  padding-left: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.fc-stmt-section blockquote {
+  margin: 0;
+  padding: 6px 14px;
+  border-left: 2px solid var(--fc-hairline-strong);
+  color: var(--fc-fg-muted);
+}
+
+.fc-stmt-section a {
+  color: var(--fc-fg);
+  text-decoration: underline;
+  text-decoration-color: var(--fc-hairline-strong);
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.fc-stmt-section a:hover {
+  text-decoration-color: var(--fc-fg);
+}
+
+.fc-stmt-section pre {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--fc-radius-sm);
+  background: color-mix(in srgb, var(--fc-fg) 5%, transparent);
+  border: 1px solid var(--fc-hairline);
+  font-family: var(--fc-mono);
+  font-size: 12.5px;
+  line-height: 1.5;
+  overflow-x: auto;
+}
+
+.fc-stmt-section code,
+.fc-cf-tt {
+  font-family: var(--fc-mono);
+  font-size: 0.9em;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--fc-fg) 6%, transparent);
+}
+
+.fc-stmt-section pre code {
+  padding: 0;
+  background: transparent;
+}
+
+.fc-stmt-section table {
+  border-collapse: collapse;
+  width: auto;
+  max-width: 100%;
+  font-size: 13px;
+}
+
+.fc-stmt-section th,
+.fc-stmt-section td {
+  padding: 6px 10px;
+  border: 1px solid var(--fc-hairline-strong);
+  text-align: left;
+}
+
+/* Native MathML typography */
+.fc-statement-pane math {
+  font-family: "Cambria Math", "STIX Two Math", "Latin Modern Math", math, serif;
+  font-size: 1.05em;
+  color: var(--fc-fg);
+}
+
+.fc-statement-pane math[display="block"] {
+  display: block;
+  margin: 10px auto;
+  text-align: center;
+  overflow-x: auto;
+  padding: 4px 0;
+}
+
+.fc-tex-fallback {
+  font-family: var(--fc-mono);
+  font-size: 0.88em;
+  color: var(--fc-fg-muted);
+}
+
+/* Codeforces inline formatting & light-backed images for dark-mode legibility */
+.fc-cf-bf {
+  font-weight: 600;
+}
+
+.fc-cf-it {
+  font-style: italic;
+}
+
+.fc-cf-strike {
+  text-decoration: line-through;
+}
+
+.fc-cf-underline {
+  text-decoration: underline;
+}
+
+.fc-cf-sc {
+  font-variant: small-caps;
+}
+
+.fc-cf-center {
+  text-align: center;
+}
+
+.fc-cf-epigraph-source {
+  text-align: right;
+  font-size: 12.5px;
+  color: var(--fc-fg-subtle);
+}
+
+.fc-statement-pane img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 8px auto;
+  padding: 8px;
+  border-radius: var(--fc-radius-sm);
+  background: rgb(252, 252, 253);
+  border: 1px solid var(--fc-hairline);
+}
+
+.fc-statement-pane img.fc-cf-img-formula {
+  display: inline-block;
+  vertical-align: middle;
+  margin: 0 2px;
+  padding: 2px 4px;
+}
+
+/* Sample Input / Output Grid */
+.fc-samples-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 4px;
+}
+
+.fc-sample-card {
+  border-radius: var(--fc-radius-sm);
+  border: 1px solid var(--fc-hairline-strong);
+  overflow: hidden;
+  background: color-mix(in srgb, var(--fc-fg) 2.5%, transparent);
+}
+
+.fc-sample-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+@media (max-width: 640px) {
+  .fc-sample-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.fc-sample-col {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.fc-sample-col + .fc-sample-col {
+  border-left: 1px solid var(--fc-hairline);
+}
+
+@media (max-width: 640px) {
+  .fc-sample-col + .fc-sample-col {
+    border-left: 0;
+    border-top: 1px solid var(--fc-hairline);
+  }
+}
+
+.fc-sample-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--fc-hairline);
+  background: color-mix(in srgb, var(--fc-fg) 4%, transparent);
+  font-family: var(--fc-mono);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--fc-fg-muted);
+}
+
+.fc-btn-copy {
+  appearance: none;
+  border: 1px solid var(--fc-hairline);
+  border-radius: 5px;
+  padding: 2px 8px;
+  background: transparent;
+  color: var(--fc-fg-muted);
+  font-family: var(--fc-mono);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 100ms ease, color 100ms ease, border-color 100ms ease;
+}
+
+.fc-btn-copy:hover {
+  background: var(--fc-hover);
+  color: var(--fc-fg);
+  border-color: var(--fc-hairline-strong);
+}
+
+.fc-sample-pre {
+  margin: 0;
+  padding: 10px 12px;
+  font-family: var(--fc-mono);
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--fc-fg);
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-x: auto;
+  user-select: text;
 }
 
 /* ==========================================================================

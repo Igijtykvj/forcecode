@@ -63,6 +63,11 @@ export function normalizeConfig(partial = {}) {
     return Math.min(max, Math.max(min, n));
   };
 
+  const rawDailyMin = clampNum(partial.dailyMinRating, DEFAULT_CONFIG.dailyMinRating, 800, 3500);
+  const rawDailyMax = clampNum(partial.dailyMaxRating, DEFAULT_CONFIG.dailyMaxRating, 800, 3500);
+  const rawLockMin = clampNum(partial.lockMinRating, DEFAULT_CONFIG.lockMinRating, 800, 3500);
+  const rawLockMax = clampNum(partial.lockMaxRating, DEFAULT_CONFIG.lockMaxRating, 800, 3500);
+
   return {
     ...DEFAULT_CONFIG,
     ...partial,
@@ -71,10 +76,10 @@ export function normalizeConfig(partial = {}) {
       partial.dailyEnabled !== undefined
         ? Boolean(partial.dailyEnabled)
         : DEFAULT_CONFIG.dailyEnabled,
-    dailyMinRating: clampNum(partial.dailyMinRating, DEFAULT_CONFIG.dailyMinRating, 800, 3500),
-    dailyMaxRating: clampNum(partial.dailyMaxRating, DEFAULT_CONFIG.dailyMaxRating, 800, 3500),
-    lockMinRating: clampNum(partial.lockMinRating, DEFAULT_CONFIG.lockMinRating, 800, 3500),
-    lockMaxRating: clampNum(partial.lockMaxRating, DEFAULT_CONFIG.lockMaxRating, 800, 3500),
+    dailyMinRating: Math.min(rawDailyMin, rawDailyMax),
+    dailyMaxRating: Math.max(rawDailyMin, rawDailyMax),
+    lockMinRating: Math.min(rawLockMin, rawLockMax),
+    lockMaxRating: Math.max(rawLockMin, rawLockMax),
     maxMinutes: clampNum(partial.maxMinutes, DEFAULT_CONFIG.maxMinutes, 0.25, 180),
     idleSeconds: clampNum(partial.idleSeconds, DEFAULT_CONFIG.idleSeconds, 5, 600),
     cooldownDelaySeconds: clampNum(
@@ -301,6 +306,14 @@ export function tickState(prevState, sample, rawConfig = {}) {
   state.daily = dailyRoll.daily;
   if (dailyRoll.rolledOver || state.dateKey !== todayKey) {
     state.dateKey = todayKey;
+    state.heat = 0;
+    state.continuousScrollSeconds = 0;
+    state.inactiveSeconds = 0;
+    state.wasOnFeed = false;
+    state.pendingVisitActiveSec = 0;
+    state.pendingVisitScrollPx = 0;
+    state.pendingVisitCommitted = false;
+    state.recentVisitTimestamps = [];
     state.locksCompletedToday = 0;
     state.emergencyPausesToday = 0;
     events.push("daily_rollover");
@@ -347,6 +360,8 @@ export function tickState(prevState, sample, rawConfig = {}) {
 
   if (isActivelyDoomscrolling) {
     const telemetry = sample.telemetry || null;
+    // Cap active tick duration so waking from laptop sleep never causes a giant heat spike
+    const activeDeltaSec = Math.min(deltaSec, 5);
 
     // Entering a social feed after being away >= recheckAwayThresholdMs starts a pending dwell-gated visit
     if (!state.wasOnFeed) {
@@ -375,7 +390,7 @@ export function tickState(prevState, sample, rawConfig = {}) {
 
     // Only count re-check dwell when actually scrolling the feed or watching Reels (never when chatting/reading still at 0.35x)
     if (!state.pendingVisitCommitted && profile.advancesMomentum) {
-      state.pendingVisitActiveSec += deltaSec;
+      state.pendingVisitActiveSec += activeDeltaSec;
       state.pendingVisitScrollPx += Math.max(0, Number(telemetry?.scrollDeltaPx || 0));
 
       if (
@@ -395,11 +410,11 @@ export function tickState(prevState, sample, rawConfig = {}) {
     }
 
     if (profile.advancesMomentum) {
-      state.continuousScrollSeconds += deltaSec;
+      state.continuousScrollSeconds += activeDeltaSec;
     }
 
     state.inactiveSeconds = 0;
-    const gain = baseRatePerSec * profile.multiplier * deltaSec;
+    const gain = baseRatePerSec * profile.multiplier * activeDeltaSec;
     state.heat = Math.min(100, state.heat + gain);
 
     if (state.heat >= 100) {
@@ -437,9 +452,14 @@ export function tickState(prevState, sample, rawConfig = {}) {
 
   if (state.inactiveSeconds >= config.cooldownDelaySeconds) {
     // Genuine break resets session trance momentum and cools heat down
+    // Only apply cooldown to elapsed seconds past cooldownDelaySeconds (accurate across large sleep deltaSec)
+    const cooldownSec = Math.min(
+      deltaSec,
+      state.inactiveSeconds - config.cooldownDelaySeconds
+    );
     state.continuousScrollSeconds = 0;
-    if (state.heat > 0) {
-      const drain = baseRatePerSec * config.cooldownRateFactor * deltaSec;
+    if (state.heat > 0 && cooldownSec > 0) {
+      const drain = baseRatePerSec * config.cooldownRateFactor * cooldownSec;
       state.heat = Math.max(0, state.heat - drain);
     }
   }

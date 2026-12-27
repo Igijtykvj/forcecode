@@ -7,11 +7,14 @@
   "use strict";
 
   // Support clean hot-reload by tearing down any previous instance in this frame global
-  if (typeof this.__forcecodeTelemetryCleanup === "function") {
+  const frameGlobal = this;
+  if (typeof frameGlobal.__forcecodeTelemetryCleanup === "function") {
     try {
-      this.__forcecodeTelemetryCleanup();
+      frameGlobal.__forcecodeTelemetryCleanup();
     } catch {}
   }
+
+  let cleanedUp = false;
 
   const SOCIAL_DOMAINS = [
     "facebook.com",
@@ -45,7 +48,11 @@
 
   function getWin() {
     try {
-      return typeof content !== "undefined" ? content : null;
+      if (cleanedUp || typeof content === "undefined" || !content) return null;
+      if (typeof Components !== "undefined" && Components.utils?.isDeadWrapper?.(content)) {
+        return null;
+      }
+      return content;
     } catch {
       return null;
     }
@@ -125,7 +132,12 @@
         const curY = Number(win.scrollY || 0);
         const delta = Math.abs(curY - lastScrollY);
         lastScrollY = curY;
-        if (delta > 0) recordScroll(delta);
+        if (delta > 0) {
+          recordScroll(delta);
+          if (isReelPage(win) && delta >= win.innerHeight * 0.45) {
+            recordReelSwitch();
+          }
+        }
         return;
       }
 
@@ -272,7 +284,15 @@
   const stopListener = () => cleanup();
   addMessageListener("Forcecode:StopTelemetry", stopListener);
 
+  function onUnload(event) {
+    // Only tear down when the frame script global itself unloads, not on document navigations/reloads
+    if (event && event.target !== frameGlobal) return;
+    cleanup();
+  }
+
   function cleanup() {
+    if (cleanedUp) return;
+    cleanedUp = true;
     if (timer) {
       try {
         timer.cancel();
@@ -284,10 +304,16 @@
       removeEventListener("wheel", onWheel, true);
       removeEventListener("keydown", onKeyDown, true);
       removeEventListener("input", onInput, true);
+      removeEventListener("unload", onUnload, false);
       removeMessageListener("Forcecode:StopTelemetry", stopListener);
     } catch {}
+    if (frameGlobal.__forcecodeTelemetryCleanup === cleanup) {
+      try {
+        delete frameGlobal.__forcecodeTelemetryCleanup;
+      } catch {}
+    }
   }
 
-  addEventListener("unload", cleanup, false);
-  this.__forcecodeTelemetryCleanup = cleanup;
+  addEventListener("unload", onUnload, false);
+  frameGlobal.__forcecodeTelemetryCleanup = cleanup;
 }).call(this);

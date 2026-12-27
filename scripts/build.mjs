@@ -15,6 +15,9 @@ const isDebugBuild = process.argv.includes("--debug");
 const MODULE_ORDER = [
   "src/core/urlMatcher.mjs",
   "src/core/codeforces.mjs",
+  "src/core/texToMathml.mjs",
+  "src/core/problemParser.mjs",
+  "src/core/vscodeCph.mjs",
   "src/core/dailyProblem.mjs",
   "src/core/heatMeter.mjs",
   "src/chrome/runtime.mjs",

@@ -8,6 +8,7 @@ import {
   createInitialState,
   getEffectiveMode,
   getEscalatedLockRatingRange,
+  normalizeConfig,
   startEmergencyPause,
   tickState,
 } from "../src/core/heatMeter.mjs";
@@ -459,4 +460,102 @@ test("completing a lock resets heat, momentum, and escalates same-day lock ratin
   assert.equal(state.lock.active, false);
   assert.equal(state.locksCompletedToday, 1);
   assert.deepEqual(getEscalatedLockRatingRange(state, cfg), { minRating: 1700, maxRating: 2100 });
+});
+
+test("midnight daily_rollover resets heat, momentum, pending visits, and recentVisitTimestamps", () => {
+  const day1Ms = Date.parse("2026-12-28T23:59:50");
+  let state = makeActiveState(day1Ms);
+  state.heat = 88;
+  state.continuousScrollSeconds = 360;
+  state.inactiveSeconds = 45;
+  state.wasOnFeed = true;
+  state.pendingVisitActiveSec = 8;
+  state.pendingVisitScrollPx = 500;
+  state.pendingVisitCommitted = true;
+  state.recentVisitTimestamps = [day1Ms - 60_000, day1Ms - 30_000];
+  state.locksCompletedToday = 2;
+
+  const day2Ms = Date.parse("2026-12-29T00:00:05");
+  const res = tickState(
+    state,
+    {
+      nowMs: day2Ms,
+      deltaSec: 1,
+      windowFocused: true,
+      windowHidden: false,
+      idleTimeMs: 0,
+      url: "https://codeforces.com/",
+    },
+    BASE_CONFIG
+  );
+
+  assert.equal(res.events.includes("daily_rollover"), true);
+  assert.equal(res.state.heat, 0);
+  assert.equal(res.state.continuousScrollSeconds, 0);
+  assert.equal(res.state.inactiveSeconds, 0);
+  assert.equal(res.state.wasOnFeed, false);
+  assert.equal(res.state.pendingVisitActiveSec, 0);
+  assert.equal(res.state.pendingVisitScrollPx, 0);
+  assert.equal(res.state.pendingVisitCommitted, false);
+  assert.deepEqual(res.state.recentVisitTimestamps, []);
+  assert.equal(res.state.locksCompletedToday, 0);
+});
+
+test("normalizeConfig swaps inverted minRating > maxRating for daily and lock ranges", () => {
+  const cfg = normalizeConfig({
+    dailyMinRating: 2200,
+    dailyMaxRating: 1800,
+    lockMinRating: 2100,
+    lockMaxRating: 1600,
+  });
+
+  assert.equal(cfg.dailyMinRating, 1800);
+  assert.equal(cfg.dailyMaxRating, 2200);
+  assert.equal(cfg.lockMinRating, 1600);
+  assert.equal(cfg.lockMaxRating, 2100);
+
+  const st = createInitialState(new Date());
+  st.locksCompletedToday = 1;
+  assert.deepEqual(getEscalatedLockRatingRange(st, cfg), { minRating: 1700, maxRating: 2200 });
+});
+
+test("large sleep deltaSec cools down inactive heat accurately and caps active heat spikes", () => {
+  const startMs = Date.parse("2026-12-28T10:00:00");
+  let state = makeActiveState(startMs);
+  state.heat = 50;
+  state.continuousScrollSeconds = 200;
+
+  // Laptop sleeps for 10 minutes (600s) while inactive -> 60s delay + 540s cooldown at 0.5x (-5 heat/min = -45 heat)
+  const afterSleep = tickState(
+    state,
+    {
+      nowMs: startMs + 600_000,
+      deltaSec: 600,
+      windowFocused: false,
+      windowHidden: false,
+      idleTimeMs: 600_000,
+      url: "https://www.facebook.com/",
+    },
+    BASE_CONFIG
+  );
+  assert.ok(Math.abs(afterSleep.state.heat - 5) < 0.05, `expected ~5 heat after 10m sleep, got ${afterSleep.state.heat}`);
+  assert.equal(afterSleep.state.continuousScrollSeconds, 0);
+
+  // If a huge deltaSec somehow arrives on an active doomscroll tick, heat gain is capped (<= 5s)
+  let activeState = makeActiveState(startMs);
+  const resActive = tickState(
+    activeState,
+    {
+      nowMs: startMs + 3600_000,
+      deltaSec: 3600,
+      windowFocused: true,
+      windowHidden: false,
+      idleTimeMs: 0,
+      url: "https://x.com/home",
+      telemetry: { scrollDeltaPx: 200, recentScrollPx15s: 600, reelSwitches60s: 0 },
+    },
+    BASE_CONFIG
+  );
+  assert.ok(resActive.state.heat < 2, `expected capped small heat gain, got ${resActive.state.heat}`);
+  assert.equal(resActive.state.lock.active, false);
 });

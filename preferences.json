@@ -108,5 +108,36 @@
     "label": "Enable Debug Tools & Live Log Panel",
     "property": "forcecode.debug.enabled",
     "defaultValue": false
+  },
+  {
+    "type": "separator",
+    "label": "VS Code & CPH Integration"
+  },
+  {
+    "type": "string",
+    "label": "VS Code Workspace Folder (for Open in VS Code & .cpp fallback)",
+    "property": "forcecode.vscode.folder",
+    "defaultValue": "",
+    "placeholder": "D:\\Projekt\\Coding\\helloworld\\algorithm\\codeforces"
+  },
+  {
+    "type": "checkbox",
+    "label": "Send problem & samples to CPH (Competitive Programming Helper) via localhost",
+    "property": "forcecode.vscode.useCph",
+    "defaultValue": true
+  },
+  {
+    "type": "string",
+    "label": "CPH Localhost Port",
+    "property": "forcecode.vscode.cphPort",
+    "defaultValue": "27121",
+    "placeholder": "27121"
+  },
+  {
+    "type": "string",
+    "label": "Fallback C++ Template File Path",
+    "property": "forcecode.vscode.templatePath",
+    "defaultValue": "",
+    "placeholder": "Optional .cpp template file path"
   }
 ]

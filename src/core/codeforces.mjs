@@ -6,6 +6,7 @@
 export const CF_API_BASE = "https://codeforces.com/api";
 export const CF_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 export const CF_MIN_VERIFY_INTERVAL_MS = 5000;
+export const CF_REQUEST_TIMEOUT_MS = 10_000;
 
 export function problemKey(problem) {
   if (!problem || problem.contestId == null || !problem.index) return "";
@@ -21,16 +22,43 @@ export function problemUrl(problem) {
   )}`;
 }
 
-async function fetchCfJson(url, fetchFn) {
-  const res = await fetchFn(url, { cache: "no-store" });
-  if (!res.ok) {
-    throw new Error(`Codeforces API HTTP ${res.status}`);
+async function fetchCfJson(url, fetchFn, timeoutMs = CF_REQUEST_TIMEOUT_MS) {
+  const fetchOptions = { cache: "no-store" };
+  let controller = null;
+  let timerId = null;
+
+  if (Number.isFinite(timeoutMs) && timeoutMs > 0) {
+    if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") {
+      fetchOptions.signal = AbortSignal.timeout(timeoutMs);
+    } else if (typeof AbortController !== "undefined") {
+      controller = new AbortController();
+      fetchOptions.signal = controller.signal;
+      timerId = setTimeout(() => controller.abort(), timeoutMs);
+    }
   }
-  const data = await res.json();
-  if (!data || data.status !== "OK") {
-    throw new Error(data?.comment || "Codeforces API returned non-OK status");
+
+  try {
+    const res = await fetchFn(url, fetchOptions);
+    let data = null;
+    try {
+      data = await res.json();
+    } catch {
+      data = null;
+    }
+
+    if (!res.ok) {
+      const comment = data && typeof data.comment === "string" ? data.comment.trim() : "";
+      throw new Error(comment || `Codeforces API HTTP ${res.status}`);
+    }
+    if (!data || data.status !== "OK") {
+      throw new Error(data?.comment || "Codeforces API returned non-OK status");
+    }
+    return data.result;
+  } finally {
+    if (timerId !== null) {
+      clearTimeout(timerId);
+    }
   }
-  return data.result;
 }
 
 export async function fetchProblemset(fetchFn = globalThis.fetch) {

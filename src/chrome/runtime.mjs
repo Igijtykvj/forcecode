@@ -13,6 +13,15 @@ import {
   problemUrl,
   verifySubmission,
 } from "../core/codeforces.mjs";
+import { fetchProblemStatement } from "../core/problemParser.mjs";
+import {
+  CPH_DEFAULT_PORT,
+  buildCphPayload,
+  buildFallbackCppContent,
+  buildVscodeFileUri,
+  postToCphWithRetry,
+  sanitizeProblemFilename,
+} from "../core/vscodeCph.mjs";
 import {
   applyReroll,
   canReroll,
@@ -36,6 +45,7 @@ import {
 } from "../core/heatMeter.mjs";
 
 const XHTML_NS = "http://www.w3.org/1999/xhtml";
+const MATHML_NS = "http://www.w3.org/1998/Math/MathML";
 const OBS_TOPIC = "forcecode:state-changed";
 const PREF_BRANCH = "forcecode.";
 const TELEMETRY_FRAME_SCRIPT = "chrome://sine/content/forcecode/telemetry-frame.js";
@@ -67,14 +77,22 @@ function initForcecodeWindow() {
   const injectedFrameLoaders = new WeakSet();
   const browserTelemetry = new WeakMap();
   let stateLoaded = false;
+  let isTicking = false;
+  let lastTickAtMs = 0;
   let isAssigningProblem = false;
+  let cfAssignBackoffMs = 0;
+  let cfAssignNextRetryAtMs = 0;
   let isVerifying = false;
+  let isLaunchingVscode = false;
+  let vscodeLaunchController = null;
+  let vscodeAbortReason = null;
   let lastVerifyAtMs = 0;
   let lastDiskSaveAtMs = 0;
   let lastSavedHeat = 0;
   let modalOpen = false;
   let lastOverlaySignature = "";
   let statusFeedback = { text: "", tone: "" };
+  const statementCache = new Map();
 
   // Emergency Pause local UI state (per-window)
   let emergencyOpen = false;
@@ -197,6 +215,10 @@ function initForcecodeWindow() {
       allowlist: parseAllowlist(getPrefStr("forcecode.lock.allowlist", "")),
       guardSettings: getPrefBool("forcecode.lock.guardSettings", false),
       debugEnabled: getPrefBool("forcecode.debug.enabled", false),
+      vscodeFolder: getPrefStr("forcecode.vscode.folder", "").trim(),
+      vscodeUseCph: getPrefBool("forcecode.vscode.useCph", true),
+      vscodeCphPort: getPrefStr("forcecode.vscode.cphPort", String(CPH_DEFAULT_PORT)).trim(),
+      vscodeTemplatePath: getPrefStr("forcecode.vscode.templatePath", "").trim(),
     });
   }
 
@@ -249,7 +271,7 @@ function initForcecodeWindow() {
 
   async function saveStateToDisk(broadcast = true) {
     try {
-      await IOUtils.writeJSON(statePath, state, { tmpPath: `${statePath}.tmp` });
+      await IOUtils.writeJSON(statePath, state, { tmpPath: `${statePath}.${winId}.tmp` });
       lastDiskSaveAtMs = Date.now();
       lastSavedHeat = state.heat;
       if (broadcast) {
@@ -258,6 +280,26 @@ function initForcecodeWindow() {
     } catch (err) {
       console.error("[Forcecode] Failed writing state:", err);
     }
+  }
+
+  async function persistCfCacheToDisk() {
+    if (!cfCache) return;
+    try {
+      await IOUtils.writeJSON(cachePath, cfCache, { tmpPath: `${cachePath}.${winId}.tmp` });
+    } catch (err) {
+      console.warn("[Forcecode] Cache write failed:", err);
+    }
+  }
+
+  function isPrimaryWindow() {
+    const isFocusedWindow = Services.focus.activeWindow === window;
+    const isMostRecent = Services.wm.getMostRecentWindow("navigator:browser") === window;
+    return isFocusedWindow || (!Services.focus.activeWindow && isMostRecent);
+  }
+
+  function resetCfAssignBackoff() {
+    cfAssignBackoffMs = 0;
+    cfAssignNextRetryAtMs = 0;
   }
 
   async function loadOrFetchCfCache(forceRefresh = false) {
@@ -297,20 +339,19 @@ function initForcecodeWindow() {
       solvedKeys: Array.from(solvedSet),
     };
 
-    try {
-      await IOUtils.writeJSON(cachePath, cfCache, { tmpPath: `${cachePath}.tmp` });
-    } catch (err) {
-      console.warn("[Forcecode] Cache write failed:", err);
-    }
+    await persistCfCacheToDisk();
     return cfCache;
   }
 
-  async function ensureRequiredProblemsAssigned() {
+  async function ensureRequiredProblemsAssigned({ force = false } = {}) {
     if (!config.handle || isAssigningProblem) return;
 
     const needsDaily = config.dailyEnabled && !state.daily.problem;
     const needsLock = state.lock.active && !state.lock.problem;
     if (!needsDaily && !needsLock) return;
+
+    if (!force && !isPrimaryWindow()) return;
+    if (!force && Date.now() < cfAssignNextRetryAtMs) return;
 
     isAssigningProblem = true;
     debugLog("Assigning required CF problem(s)", { needsDaily, needsLock, handle: config.handle });
@@ -366,32 +407,42 @@ function initForcecodeWindow() {
         }
       }
 
+      resetCfAssignBackoff();
       if (changed) {
         statusFeedback = { text: "", tone: "" };
         await saveStateToDisk(true);
         renderAll(true);
       }
     } catch (err) {
-      debugLog("CF problem assignment failed", { error: err.message }, "error");
+      cfAssignBackoffMs = cfAssignBackoffMs ? Math.min(60_000, cfAssignBackoffMs * 2) : 5_000;
+      cfAssignNextRetryAtMs = Date.now() + cfAssignBackoffMs;
+      debugLog(
+        "CF problem assignment failed",
+        { error: err.message, nextRetrySec: Math.round(cfAssignBackoffMs / 1000) },
+        "error"
+      );
       statusFeedback = {
-        text: `Codeforces fetch failed: ${err.message}. Click Retry.`,
+        text: `Codeforces fetch failed: ${err.message}. Retrying in ${Math.round(
+          cfAssignBackoffMs / 1000
+        )}s (or click Retry).`,
         tone: "error",
       };
-      renderAll(true);
+      renderAll(false);
     } finally {
       isAssigningProblem = false;
     }
   }
 
-  function openProblemTab(problem) {
-    const url = problemUrl(problem);
+  function openUrlInTab(url, { reusePrefix = false } = {}) {
+    if (!url) return;
     try {
-      // Reuse existing tab if already open to this exact problem
-      for (const tab of gBrowser.tabs) {
-        const spec = tab.linkedBrowser?.currentURI?.spec || "";
-        if (spec.startsWith(url)) {
-          gBrowser.selectedTab = tab;
-          return;
+      if (reusePrefix && gBrowser?.tabs) {
+        for (const tab of gBrowser.tabs) {
+          const spec = tab.linkedBrowser?.currentURI?.spec || "";
+          if (spec.startsWith(url)) {
+            gBrowser.selectedTab = tab;
+            return;
+          }
         }
       }
       if (typeof gBrowser.addTrustedTab === "function") {
@@ -402,7 +453,242 @@ function initForcecodeWindow() {
         });
       }
     } catch (err) {
-      debugLog("Could not open problem tab", { error: err.message }, "error");
+      debugLog("Could not open tab", { url, error: err.message }, "error");
+    }
+  }
+
+  function openProblemTab(problem) {
+    openUrlInTab(problemUrl(problem), { reusePrefix: true });
+  }
+
+  function openSubmitTab(problem) {
+    if (!problem || problem.contestId == null || !problem.index) return;
+    const submitUrl = `https://codeforces.com/contest/${problem.contestId}/submit?problemIndex=${encodeURIComponent(
+      String(problem.index).trim().toUpperCase()
+    )}`;
+    openUrlInTab(submitUrl, { reusePrefix: false });
+  }
+
+  function launchExternalUri(uriStr) {
+    if (!uriStr) return false;
+    const _Cc = globalThis.Cc ?? Components.classes;
+    const _Ci = globalThis.Ci ?? Components.interfaces;
+    const eps = _Cc["@mozilla.org/uriloader/external-protocol-service;1"].getService(
+      _Ci.nsIExternalProtocolService
+    );
+    eps.loadURI(Services.io.newURI(uriStr), null);
+    return true;
+  }
+
+  function ensureProblemStatementLoaded(problem, { force = false } = {}) {
+    const key = problemKey(problem);
+    if (!key) return null;
+
+    const existing = statementCache.get(key);
+    if (!force && existing) {
+      return existing;
+    }
+
+    const promise = fetchProblemStatement(problem, fetch)
+      .then((res) => {
+        if (res.ok) {
+          statementCache.set(key, { status: "ready", statement: res.statement });
+          debugLog("Loaded CF statement", {
+            key,
+            samples: res.statement.samples.length,
+            sections: res.statement.sections.length,
+          });
+        } else {
+          statementCache.set(key, {
+            status: "error",
+            cloudflare: Boolean(res.cloudflare),
+            rateLimited: Boolean(res.rateLimited),
+            error: res.error || "Could not load problem statement.",
+          });
+          debugLog("CF statement load failed", { key, cloudflare: res.cloudflare, error: res.error }, "error");
+        }
+        renderAll(false);
+        return statementCache.get(key);
+      })
+      .catch((err) => {
+        statementCache.set(key, {
+          status: "error",
+          cloudflare: false,
+          rateLimited: false,
+          error: err?.message || "Failed to load problem statement.",
+        });
+        renderAll(false);
+        return statementCache.get(key);
+      });
+
+    const entry = { status: "loading", promise };
+    statementCache.set(key, entry);
+    if (force) {
+      renderAll(false);
+    }
+    return entry;
+  }
+
+  function renderSafeAstNode(node) {
+    if (!node || typeof node !== "object") return null;
+    if (node.tag === "#text") {
+      return document.createTextNode(String(node.text ?? ""));
+    }
+    const ns = node.ns === "mathml" ? MATHML_NS : XHTML_NS;
+    const dom = document.createElementNS(ns, node.tag);
+    if (node.attrs && typeof node.attrs === "object") {
+      for (const [attrName, attrVal] of Object.entries(node.attrs)) {
+        const lower = attrName.toLowerCase();
+        if (lower.startsWith("on") || lower === "style") continue;
+        dom.setAttribute(attrName, String(attrVal));
+      }
+    }
+    if (ns === XHTML_NS && node.tag === "a" && node.attrs?.href) {
+      const href = String(node.attrs.href);
+      dom.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        openUrlInTab(href, { reusePrefix: false });
+      });
+    }
+    if (Array.isArray(node.children)) {
+      for (const child of node.children) {
+        const childDom = renderSafeAstNode(child);
+        if (childDom) dom.appendChild(childDom);
+      }
+    }
+    return dom;
+  }
+
+  function abortVscodeLaunch(reason = "cancel") {
+    if (!vscodeLaunchController) return;
+    vscodeAbortReason = reason;
+    try {
+      vscodeLaunchController.abort();
+    } catch {}
+  }
+
+  function setStatusAndPatch(text, tone = "") {
+    statusFeedback = { text, tone };
+    renderAll(false);
+    if (modalOpen) {
+      renderModal();
+    }
+  }
+
+  async function handleOpenInVscode(problem) {
+    if (!problem || isLaunchingVscode) return;
+
+    if (!config.vscodeFolder) {
+      setStatusAndPatch(
+        "Set your VS Code folder in Sine → Forcecode preferences (VS Code & CPH Integration).",
+        "error"
+      );
+      return;
+    }
+
+    const folderUri = buildVscodeFileUri(config.vscodeFolder);
+    if (!folderUri) {
+      setStatusAndPatch(
+        "Invalid VS Code folder path. Use a local Windows path (e.g. D:\\Coding\\codeforces).",
+        "error"
+      );
+      return;
+    }
+
+    isLaunchingVscode = true;
+    vscodeLaunchController = new AbortController();
+    vscodeAbortReason = null;
+    setStatusAndPatch("Opening VS Code…", "");
+
+    try {
+      launchExternalUri(folderUri);
+
+      const key = problemKey(problem);
+      let stmtEntry = key ? statementCache.get(key) : null;
+      if (!stmtEntry || stmtEntry.status === "error") {
+        stmtEntry = ensureProblemStatementLoaded(problem, { force: true });
+      }
+      if (stmtEntry?.status === "loading" && stmtEntry.promise) {
+        stmtEntry = await stmtEntry.promise;
+      }
+      if (vscodeLaunchController.signal.aborted && vscodeAbortReason === "cancel") {
+        return;
+      }
+
+      const parsedStatement = stmtEntry?.status === "ready" ? stmtEntry.statement : null;
+      const payload = buildCphPayload(parsedStatement, problem);
+
+      if (config.vscodeUseCph) {
+        setStatusAndPatch("Waiting for VS Code + CPH… (0s)", "");
+        const cphRes = await postToCphWithRetry(payload, {
+          port: config.vscodeCphPort,
+          fetchFn: fetch,
+          signal: vscodeLaunchController.signal,
+          onProgress: ({ elapsedMs }) => {
+            if (vscodeLaunchController?.signal.aborted) return;
+            const sec = Math.max(1, Math.round(elapsedMs / 1000));
+            setStatusAndPatch(`Waiting for VS Code + CPH… (${sec}s)`, "");
+          },
+        });
+        if (cphRes.ok) {
+          debugLog("Sent problem to CPH", { key, attempts: cphRes.attempts }, "event");
+          setStatusAndPatch("Sent to CPH!", "success");
+          return;
+        }
+        if (cphRes.aborted && vscodeAbortReason === "cancel") {
+          debugLog("VS Code/CPH wait cancelled", { key, attempts: cphRes.attempts });
+          return;
+        }
+        if (cphRes.aborted && vscodeAbortReason === "fallback") {
+          debugLog("User triggered immediate .cpp fallback", { key, attempts: cphRes.attempts });
+          setStatusAndPatch("Creating local .cpp file…", "");
+        } else {
+          debugLog("CPH unreachable, falling back to local .cpp", {
+            key,
+            error: cphRes.error,
+            attempts: cphRes.attempts,
+          });
+          setStatusAndPatch("CPH did not respond — creating local .cpp file…", "");
+        }
+      }
+
+      const filename = sanitizeProblemFilename(problem);
+      const filePath = PathUtils.join(config.vscodeFolder, filename);
+      if (!(await IOUtils.exists(filePath))) {
+        let templateContent = "";
+        if (config.vscodeTemplatePath) {
+          try {
+            if (await IOUtils.exists(config.vscodeTemplatePath)) {
+              templateContent = await IOUtils.readUTF8(config.vscodeTemplatePath);
+            }
+          } catch (tplErr) {
+            debugLog("Template read failed, using default C++20 starter", {
+              path: config.vscodeTemplatePath,
+              error: tplErr.message,
+            });
+          }
+        }
+        const cppContent = buildFallbackCppContent(problem, templateContent);
+        await IOUtils.writeUTF8(filePath, cppContent, { tmpPath: `${filePath}.${winId}.tmp` });
+      }
+
+      const fileUri = buildVscodeFileUri(filePath);
+      if (fileUri) {
+        launchExternalUri(fileUri);
+      }
+      debugLog("Opened fallback .cpp in VS Code", { filePath }, "event");
+      setStatusAndPatch(`Opened ${filename} in VS Code.`, "success");
+    } catch (err) {
+      debugLog("Open in VS Code failed", { error: err.message }, "error");
+      setStatusAndPatch(`VS Code launch failed: ${err.message}`, "error");
+    } finally {
+      vscodeLaunchController = null;
+      vscodeAbortReason = null;
+      isLaunchingVscode = false;
+      renderAll(false);
+      if (modalOpen) {
+        renderModal();
+      }
     }
   }
 
@@ -416,8 +702,10 @@ function initForcecodeWindow() {
 
     isVerifying = true;
     statusFeedback = { text: "Checking Codeforces submissions...", tone: "" };
-    renderAll(true);
+    renderAll(false);
+    if (modalOpen) renderModal();
 
+    let unlocked = false;
     try {
       const result = await verifySubmission(
         config.handle,
@@ -432,9 +720,12 @@ function initForcecodeWindow() {
       }
 
       if (result.ok) {
+        unlocked = true;
+        abortVscodeLaunch("cancel");
         const solvedKey = problemKey(targetProblem);
         if (cfCache && solvedKey && !cfCache.solvedKeys.includes(solvedKey)) {
           cfCache.solvedKeys.push(solvedKey);
+          await persistCfCacheToDisk();
         }
 
         if (isLock) {
@@ -461,7 +752,8 @@ function initForcecodeWindow() {
       statusFeedback = { text: `Verification failed: ${err.message}`, tone: "error" };
     } finally {
       isVerifying = false;
-      renderAll(true);
+      renderAll(unlocked);
+      if (modalOpen) renderModal();
     }
   }
 
@@ -470,6 +762,7 @@ function initForcecodeWindow() {
     const entry = isLock ? state.lock : state.daily;
     if (!canReroll(entry)) return;
 
+    abortVscodeLaunch("cancel");
     statusFeedback = { text: "Picking a replacement problem...", tone: "" };
     renderAll(true);
 
@@ -864,6 +1157,162 @@ function initForcecodeWindow() {
     renderAll(true);
   }
 
+  function updateOverlayControlsInPlace(entry) {
+    if (!overlayEl) return;
+
+    const statusNode = overlayEl.querySelector("#fc-overlay-status-line");
+    if (statusNode) {
+      statusNode.textContent = statusFeedback.text || "";
+      if (statusFeedback.tone) {
+        statusNode.dataset.tone = statusFeedback.tone;
+      } else {
+        delete statusNode.dataset.tone;
+      }
+    }
+
+    const vscodeBtn = overlayEl.querySelector("#fc-overlay-vscode-btn");
+    if (vscodeBtn) {
+      vscodeBtn.disabled = isLaunchingVscode;
+      vscodeBtn.textContent = isLaunchingVscode ? "Opening VS Code…" : "Open in VS Code";
+    }
+
+    const cppNowBtn = overlayEl.querySelector("#fc-overlay-cpp-now-btn");
+    if (cppNowBtn) {
+      cppNowBtn.style.display = isLaunchingVscode && config.vscodeUseCph ? "" : "none";
+    }
+
+    const verifyBtn = overlayEl.querySelector("#fc-overlay-verify-btn");
+    if (verifyBtn) {
+      verifyBtn.disabled = isVerifying;
+      verifyBtn.textContent = isVerifying ? "Checking…" : "Check submission";
+    }
+
+    const rerollBtn = overlayEl.querySelector("#fc-overlay-reroll-btn");
+    if (rerollBtn && entry) {
+      rerollBtn.disabled = !canReroll(entry) || isVerifying;
+      rerollBtn.textContent = canReroll(entry) ? "Reroll (1)" : "Reroll used";
+    }
+  }
+
+  function buildStatementPane(problem) {
+    const pane = el("div", "fc-statement-pane");
+    const entry = ensureProblemStatementLoaded(problem);
+
+    if (!entry || entry.status === "loading") {
+      pane.appendChild(el("div", "fc-statement-loading", "Loading problem statement from Codeforces…"));
+      return pane;
+    }
+
+    if (entry.status === "error") {
+      const notice = el("div", "fc-statement-notice");
+      notice.appendChild(
+        el(
+          "div",
+          "fc-statement-notice-title",
+          entry.cloudflare
+            ? "Codeforces browser verification required"
+            : "Could not load problem statement inline"
+        )
+      );
+      notice.appendChild(
+        el(
+          "div",
+          "",
+          entry.cloudflare
+            ? "Open the problem on Codeforces once to pass the Cloudflare check, then click Retry."
+            : entry.error || "Network error while loading the statement."
+        )
+      );
+      const noticeActions = el("div", "fc-actions");
+      const retryStmtBtn = el("button", "fc-btn fc-btn-sm", "Retry");
+      retryStmtBtn.addEventListener("click", () => {
+        ensureProblemStatementLoaded(problem, { force: true });
+      });
+      noticeActions.appendChild(retryStmtBtn);
+
+      const openCfBtn = el("button", "fc-btn fc-btn-ghost fc-btn-sm", "Open on Codeforces");
+      openCfBtn.addEventListener("click", () => openProblemTab(problem));
+      noticeActions.appendChild(openCfBtn);
+
+      notice.appendChild(noticeActions);
+      pane.appendChild(notice);
+      return pane;
+    }
+
+    const stmt = entry.statement;
+
+    // Compact metadata rail
+    const meta = el("div", "fc-stmt-meta");
+    const tlSec = stmt.timeLimitMs / 1000;
+    const tlStr = Number.isInteger(tlSec) ? `${tlSec}s` : `${tlSec.toFixed(1)}s`;
+    meta.appendChild(el("span", "", `Time: ${tlStr}`));
+    meta.appendChild(el("span", "", `Memory: ${stmt.memoryLimitMb} MB`));
+    const inLabel = stmt.input?.type === "file" ? stmt.input.fileName : "stdin";
+    const outLabel = stmt.output?.type === "file" ? stmt.output.fileName : "stdout";
+    meta.appendChild(el("span", "", `I/O: ${inLabel} / ${outLabel}`));
+    if (stmt.interactive) {
+      meta.appendChild(el("span", "fc-stmt-badge", "Interactive"));
+    }
+    pane.appendChild(meta);
+
+    // Statement sections
+    for (const section of stmt.sections || []) {
+      const secWrap = el("div", "fc-stmt-section");
+      if (section.kind) secWrap.dataset.kind = section.kind;
+      if (section.title) {
+        secWrap.appendChild(el("h2", "fc-stmt-section-title", section.title));
+      }
+      for (const astNode of section.nodes || []) {
+        const domNode = renderSafeAstNode(astNode);
+        if (domNode) secWrap.appendChild(domNode);
+      }
+      pane.appendChild(secWrap);
+    }
+
+    // Sample test cases with Copy buttons
+    if (Array.isArray(stmt.samples) && stmt.samples.length > 0) {
+      const samplesWrap = el("div", "fc-samples-wrap");
+      samplesWrap.appendChild(el("h2", "fc-stmt-section-title", "Examples"));
+
+      stmt.samples.forEach((sample, idx) => {
+        const card = el("div", "fc-sample-card");
+        const grid = el("div", "fc-sample-grid");
+        const suffix = stmt.samples.length > 1 ? ` #${idx + 1}` : "";
+
+        const buildSampleCol = (label, text) => {
+          const col = el("div", "fc-sample-col");
+          const head = el("div", "fc-sample-head");
+          head.appendChild(el("span", "", `${label}${suffix}`));
+          const copyBtn = el("button", "fc-btn-copy", "Copy");
+          copyBtn.addEventListener("click", async () => {
+            try {
+              await navigator.clipboard.writeText(text);
+              copyBtn.textContent = "Copied";
+              window.setTimeout(() => {
+                copyBtn.textContent = "Copy";
+              }, 1500);
+            } catch (err) {
+              debugLog("Clipboard copy failed", { error: err?.message }, "error");
+            }
+          });
+          head.appendChild(copyBtn);
+          col.appendChild(head);
+          col.appendChild(el("pre", "fc-sample-pre", text));
+          return col;
+        };
+
+        grid.appendChild(buildSampleCol("Input", sample.input || ""));
+        grid.appendChild(buildSampleCol("Output", sample.output || ""));
+        card.appendChild(grid);
+        samplesWrap.appendChild(card);
+      });
+
+      pane.appendChild(samplesWrap);
+    }
+
+    return pane;
+  }
+
   function renderOverlay(mode, blocked, forceRebuild = false) {
     if (!overlayEl) return;
 
@@ -877,21 +1326,22 @@ function initForcecodeWindow() {
     const targetKind = isLock ? "lock" : "daily";
     const entry = isLock ? state.lock : state.daily;
     const problem = entry?.problem || null;
+    const pKey = problemKey(problem);
+    const stmtEntry = problem ? ensureProblemStatementLoaded(problem) : null;
     const signature = [
       mode,
-      problemKey(problem),
+      pKey,
       entry?.rerollsUsed || 0,
-      isVerifying ? "1" : "0",
+      stmtEntry?.status || "idle",
       emergencyOpen ? "1" : "0",
       isDebugActive() ? "1" : "0",
       debugMockIdleMs ?? "",
-      statusFeedback.text,
-      statusFeedback.tone,
     ].join("|");
 
     overlayEl.dataset.visible = "true";
     if (!forceRebuild && signature === lastOverlaySignature) {
       updateEmergencyCountdownInPlace(Date.now());
+      updateOverlayControlsInPlace(entry);
       return;
     }
     lastOverlaySignature = signature;
@@ -936,7 +1386,7 @@ function initForcecodeWindow() {
 
     const eyebrow = el("div", "fc-eyebrow");
     if (problem) {
-      eyebrow.appendChild(el("span", "", `Codeforces ${problemKey(problem)}`));
+      eyebrow.appendChild(el("span", "", `Codeforces ${pKey}`));
       if (problem.rating) {
         eyebrow.appendChild(el("span", "", "·"));
         eyebrow.appendChild(el("span", "fc-rating-text", String(problem.rating)));
@@ -977,30 +1427,55 @@ function initForcecodeWindow() {
     // Native Zen action bar
     const actions = el("div", "fc-actions");
     if (problem) {
-      const openBtn = el("button", "fc-btn fc-btn-primary", "Open on Codeforces");
-      openBtn.addEventListener("click", () => openProblemTab(problem));
-      actions.appendChild(openBtn);
+      const vscodeBtn = el(
+        "button",
+        "fc-btn fc-btn-primary",
+        isLaunchingVscode ? "Opening VS Code…" : "Open in VS Code"
+      );
+      vscodeBtn.id = "fc-overlay-vscode-btn";
+      vscodeBtn.disabled = isLaunchingVscode;
+      vscodeBtn.addEventListener("click", () => handleOpenInVscode(problem));
+      actions.appendChild(vscodeBtn);
+
+      const cppNowBtn = el("button", "fc-btn fc-btn-ghost", "Open .cpp now");
+      cppNowBtn.id = "fc-overlay-cpp-now-btn";
+      cppNowBtn.style.display = isLaunchingVscode && config.vscodeUseCph ? "" : "none";
+      cppNowBtn.addEventListener("click", () => abortVscodeLaunch("fallback"));
+      actions.appendChild(cppNowBtn);
+
+      const submitBtn = el("button", "fc-btn", "Submit");
+      submitBtn.addEventListener("click", () => openSubmitTab(problem));
+      actions.appendChild(submitBtn);
 
       const verifyBtn = el(
         "button",
         "fc-btn",
         isVerifying ? "Checking…" : "Check submission"
       );
+      verifyBtn.id = "fc-overlay-verify-btn";
       verifyBtn.disabled = isVerifying;
       verifyBtn.addEventListener("click", () => handleVerify(targetKind));
       actions.appendChild(verifyBtn);
+
+      const openBtn = el("button", "fc-btn fc-btn-ghost", "Open on CF");
+      openBtn.addEventListener("click", () => openProblemTab(problem));
+      actions.appendChild(openBtn);
 
       const rerollBtn = el(
         "button",
         "fc-btn fc-btn-ghost",
         canReroll(entry) ? "Reroll (1)" : "Reroll used"
       );
+      rerollBtn.id = "fc-overlay-reroll-btn";
       rerollBtn.disabled = !canReroll(entry) || isVerifying;
       rerollBtn.addEventListener("click", () => handleReroll(targetKind));
       actions.appendChild(rerollBtn);
     } else {
       const retryBtn = el("button", "fc-btn fc-btn-primary", "Retry fetch");
-      retryBtn.addEventListener("click", () => ensureRequiredProblemsAssigned());
+      retryBtn.addEventListener("click", () => {
+        resetCfAssignBackoff();
+        ensureRequiredProblemsAssigned({ force: true });
+      });
       actions.appendChild(retryBtn);
     }
 
@@ -1020,11 +1495,11 @@ function initForcecodeWindow() {
     }
     main.appendChild(actions);
 
-    if (statusFeedback.text) {
-      const msg = el("div", "fc-status-line", statusFeedback.text);
-      if (statusFeedback.tone) msg.dataset.tone = statusFeedback.tone;
-      main.appendChild(msg);
-    }
+    // Persistent status line patched in-place so scroll position is preserved
+    const statusLine = el("div", "fc-status-line", statusFeedback.text || "");
+    statusLine.id = "fc-overlay-status-line";
+    if (statusFeedback.tone) statusLine.dataset.tone = statusFeedback.tone;
+    main.appendChild(statusLine);
 
     // Hairline-separated Emergency Pause drawer (Hard Focus only)
     if (mode === "hard_focus_lock" && emergencyOpen) {
@@ -1069,7 +1544,7 @@ function initForcecodeWindow() {
           renderAll(true);
         } else {
           statusFeedback = { text: res.reason, tone: "error" };
-          renderOverlay(mode, true, true);
+          updateOverlayControlsInPlace(entry);
         }
       });
       emActions.appendChild(confirmBtn);
@@ -1085,6 +1560,11 @@ function initForcecodeWindow() {
       }
       emBox.appendChild(emActions);
       main.appendChild(emBox);
+    }
+
+    // In-Overlay Problem Statement Reader
+    if (problem) {
+      main.appendChild(buildStatementPane(problem));
     }
 
     overlayEl.appendChild(main);
@@ -1145,15 +1625,7 @@ function initForcecodeWindow() {
       openPrefsBtn.addEventListener("click", () => {
         modalOpen = false;
         renderModal();
-        try {
-          if (typeof gBrowser.addTrustedTab === "function") {
-            gBrowser.selectedTab = gBrowser.addTrustedTab("about:preferences");
-          } else {
-            gBrowser.selectedTab = gBrowser.addTab("about:preferences", {
-              triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal(),
-            });
-          }
-        } catch {}
+        openUrlInTab("about:preferences", { reusePrefix: true });
       });
       actions.appendChild(openPrefsBtn);
       popoverEl.appendChild(actions);
@@ -1215,7 +1687,22 @@ function initForcecodeWindow() {
 
       const dailyActions = el("div", "fc-actions");
       if (state.daily.problem) {
-        const openDaily = el("button", "fc-btn fc-btn-primary fc-btn-sm", "Open");
+        const vscodeDaily = el(
+          "button",
+          "fc-btn fc-btn-primary fc-btn-sm",
+          isLaunchingVscode ? "Opening…" : "VS Code"
+        );
+        vscodeDaily.disabled = isLaunchingVscode;
+        vscodeDaily.addEventListener("click", () => handleOpenInVscode(state.daily.problem));
+        dailyActions.appendChild(vscodeDaily);
+
+        if (isLaunchingVscode && config.vscodeUseCph) {
+          const cppNowDaily = el("button", "fc-btn fc-btn-ghost fc-btn-sm", "Open .cpp now");
+          cppNowDaily.addEventListener("click", () => abortVscodeLaunch("fallback"));
+          dailyActions.appendChild(cppNowDaily);
+        }
+
+        const openDaily = el("button", "fc-btn fc-btn-sm", "Open CF");
         openDaily.addEventListener("click", () => {
           modalOpen = false;
           renderModal();
@@ -1267,7 +1754,7 @@ function initForcecodeWindow() {
     }
   }
 
-  function renderDebugDock(mode, urlMatch, blocked) {
+  function renderDebugDock(mode, urlMatch) {
     if (!debugDockEl) return;
     const active = isDebugActive();
     debugDockEl.dataset.visible = String(active);
@@ -1337,12 +1824,12 @@ function initForcecodeWindow() {
 
     renderToolbarAndHud(mode, urlMatch, nowMs);
     renderOverlay(mode, blocked, forceOverlay);
-    renderDebugDock(mode, urlMatch, blocked);
+    renderDebugDock(mode, urlMatch);
     if (modalOpen) {
       if (forceOverlay) {
         renderModal();
       } else {
-        updateModalMetricsInPlace(mode);
+        updateModalMetricsInPlace();
       }
     }
   }
@@ -1410,80 +1897,90 @@ function initForcecodeWindow() {
   };
 
   async function onTick() {
-    if (!stateLoaded) return;
+    if (!stateLoaded || isTicking) return;
+    isTicking = true;
 
-    const nowMs = Date.now();
-    const isFocusedWindow = Services.focus.activeWindow === window;
-    const isMostRecent = Services.wm.getMostRecentWindow("navigator:browser") === window;
+    try {
+      const nowMs = Date.now();
+      const isFocusedWindow = Services.focus.activeWindow === window;
+      const isPrimary = isPrimaryWindow();
 
-    // Only the focused window (or most recent window when Zen is unfocused) advances the heat/cooldown ticker
-    if (isFocusedWindow || (!Services.focus.activeWindow && isMostRecent)) {
-      const selectedBrowser = gBrowser?.selectedBrowser;
-      ensureTelemetryFrameInjected(selectedBrowser);
-      const telemetry = consumeTelemetryForBrowser(selectedBrowser, nowMs);
-      lastTelemetry = telemetry;
+      // Only the focused window (or most recent window when Zen is unfocused) advances the heat/cooldown ticker
+      if (isPrimary) {
+        const deltaSec =
+          lastTickAtMs > 0 ? Math.max(1, Math.round((nowMs - lastTickAtMs) / 1000)) : 1;
+        lastTickAtMs = nowMs;
 
-      const result = tickState(
-        state,
-        {
-          nowMs,
-          deltaSec: 1,
-          windowFocused: isFocusedWindow,
-          windowHidden: Boolean(document.hidden),
-          idleTimeMs: getIdleTimeMs(),
-          url: getCurrentTabUrl(),
-          telemetry,
-        },
-        config
-      );
+        const selectedBrowser = gBrowser?.selectedBrowser;
+        ensureTelemetryFrameInjected(selectedBrowser);
+        const telemetry = consumeTelemetryForBrowser(selectedBrowser, nowMs);
+        lastTelemetry = telemetry;
 
-      state = result.state;
-
-      if (result.events.length > 0) {
-        debugLog(
-          "Events",
+        const result = tickState(
+          state,
           {
-            events: result.events,
-            mode: result.mode,
-            behavior: result.behaviorProfile?.behavior,
-            heat: Number(state.heat.toFixed(1)),
+            nowMs,
+            deltaSec,
+            windowFocused: isFocusedWindow,
+            windowHidden: Boolean(document.hidden),
+            idleTimeMs: getIdleTimeMs(),
+            url: getCurrentTabUrl(),
+            telemetry,
           },
-          "event"
+          config
         );
-      } else {
-        const tickSig = `${result.mode}|${result.behaviorProfile?.behavior}|${Math.floor(state.heat / 5)}`;
-        if (tickSig !== lastLoggedTickSignature) {
-          lastLoggedTickSignature = tickSig;
-          debugLog("Tick state", {
-            mode: result.mode,
-            behavior: result.behaviorProfile?.behavior,
-            mult: result.behaviorProfile?.multiplier,
-            heat: Number(state.heat.toFixed(1)),
-            scroll15s: telemetry?.recentScrollPx15s ?? null,
-            reelSw: telemetry?.reelSwitches60s ?? null,
-            idleSec: Math.floor(getIdleTimeMs() / 1000),
-          });
+
+        state = result.state;
+
+        if (result.events.length > 0) {
+          debugLog(
+            "Events",
+            {
+              events: result.events,
+              mode: result.mode,
+              behavior: result.behaviorProfile?.behavior,
+              heat: Number(state.heat.toFixed(1)),
+            },
+            "event"
+          );
+        } else {
+          const tickSig = `${result.mode}|${result.behaviorProfile?.behavior}|${Math.floor(state.heat / 5)}`;
+          if (tickSig !== lastLoggedTickSignature) {
+            lastLoggedTickSignature = tickSig;
+            debugLog("Tick state", {
+              mode: result.mode,
+              behavior: result.behaviorProfile?.behavior,
+              mult: result.behaviorProfile?.multiplier,
+              heat: Number(state.heat.toFixed(1)),
+              scroll15s: telemetry?.recentScrollPx15s ?? null,
+              reelSw: telemetry?.reelSwitches60s ?? null,
+              idleSec: Math.floor(getIdleTimeMs() / 1000),
+            });
+          }
         }
-      }
 
-      const significantEvent =
-        result.events.includes("lock_triggered") ||
-        result.events.includes("daily_rollover") ||
-        result.events.includes("emergency_pause_expired");
+        const significantEvent =
+          result.events.includes("lock_triggered") ||
+          result.events.includes("daily_rollover") ||
+          result.events.includes("emergency_pause_expired");
 
-      if (significantEvent) {
-        await saveStateToDisk(true);
+        if (significantEvent) {
+          await saveStateToDisk(true);
+          await ensureRequiredProblemsAssigned();
+        } else if (
+          Math.abs(state.heat - lastSavedHeat) >= 1 &&
+          nowMs - lastDiskSaveAtMs >= 5000
+        ) {
+          await saveStateToDisk(false);
+        }
+
         await ensureRequiredProblemsAssigned();
-      } else if (
-        Math.abs(state.heat - lastSavedHeat) >= 1 &&
-        nowMs - lastDiskSaveAtMs >= 5000
-      ) {
-        await saveStateToDisk(false);
       }
-    }
 
-    await ensureRequiredProblemsAssigned();
-    renderAll(false);
+      renderAll(false);
+    } finally {
+      isTicking = false;
+    }
   }
 
   // Event listeners & observers
@@ -1501,9 +1998,17 @@ function initForcecodeWindow() {
     async observe(_subject, topic, data) {
       if (topic !== OBS_TOPIC || data === winId) return;
       await loadStateFromDisk();
+      lastTickAtMs = Date.now();
       renderAll(true);
     },
   };
+
+  async function onWindowActivate() {
+    if (!stateLoaded) return;
+    await loadStateFromDisk();
+    lastTickAtMs = Date.now();
+    renderAll(false);
+  }
 
   function syncDebugGlobal() {
     if (isDebugActive()) {
@@ -1532,6 +2037,7 @@ function initForcecodeWindow() {
   const prefObserver = {
     observe() {
       config = readPreferences();
+      resetCfAssignBackoff();
       syncDebugGlobal();
       debugLog("Preferences updated", config);
       ensureRequiredProblemsAssigned();
@@ -1550,6 +2056,7 @@ function initForcecodeWindow() {
   let tickTimer = null;
 
   function cleanup() {
+    abortVscodeLaunch("cancel");
     if (tickTimer) {
       clearInterval(tickTimer);
       tickTimer = null;
@@ -1557,6 +2064,7 @@ function initForcecodeWindow() {
     try {
       gBrowser?.removeTabsProgressListener(progressListener);
       gBrowser?.tabContainer?.removeEventListener("TabSelect", onTabSelect);
+      window.removeEventListener("activate", onWindowActivate);
     } catch {}
     try {
       Services.obs.removeObserver(stateObserver, OBS_TOPIC);
@@ -1600,6 +2108,7 @@ function initForcecodeWindow() {
 
     gBrowser?.addTabsProgressListener(progressListener);
     gBrowser?.tabContainer?.addEventListener("TabSelect", onTabSelect);
+    window.addEventListener("activate", onWindowActivate);
     Services.obs.addObserver(stateObserver, OBS_TOPIC);
     Services.prefs.addObserver(PREF_BRANCH, prefObserver);
 
@@ -1609,6 +2118,7 @@ function initForcecodeWindow() {
       window.addEventListener("unload", cleanup, { once: true });
     }
 
+    lastTickAtMs = Date.now();
     await ensureRequiredProblemsAssigned();
     renderAll(true);
 

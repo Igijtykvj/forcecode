@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  fetchSolvedSet,
   pickProblem,
   problemKey,
   verifySubmission,
@@ -137,4 +138,35 @@ test("verifySubmission rejects pre-lock old ACs, reports non-OK verdicts, and ac
   });
   assert.equal(passRes.ok, true);
   assert.equal(passRes.submissionId, 3);
+});
+
+test("Codeforces API client parses HTTP 400 JSON comment, handles non-JSON 503, and passes AbortSignal", async () => {
+  let receivedSignal = null;
+  const mockHttp400 = async (_url, opts) => {
+    receivedSignal = opts?.signal || null;
+    return {
+      ok: false,
+      status: 400,
+      json: async () => ({
+        status: "FAILED",
+        comment: "handles: User with handle no_such_user_xyz not found",
+      }),
+    };
+  };
+
+  await assert.rejects(
+    () => fetchSolvedSet("no_such_user_xyz", mockHttp400),
+    /User with handle no_such_user_xyz not found/
+  );
+  assert.ok(receivedSignal, "expected AbortSignal timeout to be passed to fetchFn");
+
+  const mockHtml503 = async () => ({
+    ok: false,
+    status: 503,
+    json: async () => {
+      throw new SyntaxError("Unexpected token <");
+    },
+  });
+
+  await assert.rejects(() => fetchSolvedSet("tourist", mockHtml503), /Codeforces API HTTP 503/);
 });

@@ -182,6 +182,7 @@
   const CF_API_BASE = "https://codeforces.com/api";
   const CF_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
   const CF_MIN_VERIFY_INTERVAL_MS = 5000;
+  const CF_REQUEST_TIMEOUT_MS = 10_000;
 
   function problemKey(problem) {
     if (!problem || problem.contestId == null || !problem.index) return "";
@@ -197,16 +198,43 @@
     )}`;
   }
 
-  async function fetchCfJson(url, fetchFn) {
-    const res = await fetchFn(url, { cache: "no-store" });
-    if (!res.ok) {
-      throw new Error(`Codeforces API HTTP ${res.status}`);
+  async function fetchCfJson(url, fetchFn, timeoutMs = CF_REQUEST_TIMEOUT_MS) {
+    const fetchOptions = { cache: "no-store" };
+    let controller = null;
+    let timerId = null;
+
+    if (Number.isFinite(timeoutMs) && timeoutMs > 0) {
+      if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") {
+        fetchOptions.signal = AbortSignal.timeout(timeoutMs);
+      } else if (typeof AbortController !== "undefined") {
+        controller = new AbortController();
+        fetchOptions.signal = controller.signal;
+        timerId = setTimeout(() => controller.abort(), timeoutMs);
+      }
     }
-    const data = await res.json();
-    if (!data || data.status !== "OK") {
-      throw new Error(data?.comment || "Codeforces API returned non-OK status");
+
+    try {
+      const res = await fetchFn(url, fetchOptions);
+      let data = null;
+      try {
+        data = await res.json();
+      } catch {
+        data = null;
+      }
+
+      if (!res.ok) {
+        const comment = data && typeof data.comment === "string" ? data.comment.trim() : "";
+        throw new Error(comment || `Codeforces API HTTP ${res.status}`);
+      }
+      if (!data || data.status !== "OK") {
+        throw new Error(data?.comment || "Codeforces API returned non-OK status");
+      }
+      return data.result;
+    } finally {
+      if (timerId !== null) {
+        clearTimeout(timerId);
+      }
     }
-    return data.result;
   }
 
   async function fetchProblemset(fetchFn = globalThis.fetch) {
@@ -370,6 +398,2209 @@
       rateLimited: false,
       message: `No new Accepted submission found for ${targetKey} yet.`,
     };
+  }
+
+  // --- src/core/texToMathml.mjs ---
+  /**
+   * Zero-dependency recursive-descent TeX -> MathML AST converter for Forcecode.
+   * Outputs a safe structured MathML node tree ({ ns: "mathml", tag, attrs, children, text })
+   * so browser.xhtml can render via document.createElementNS without innerHTML or CSP issues.
+   */
+
+  const TEX_GREEK_LOWER = {
+    alpha: "\u03B1",
+    beta: "\u03B2",
+    gamma: "\u03B3",
+    delta: "\u03B4",
+    epsilon: "\u03F5",
+    varepsilon: "\u03B5",
+    zeta: "\u03B6",
+    eta: "\u03B7",
+    theta: "\u03B8",
+    vartheta: "\u03D1",
+    iota: "\u03B9",
+    kappa: "\u03BA",
+    lambda: "\u03BB",
+    mu: "\u03BC",
+    nu: "\u03BD",
+    xi: "\u03BE",
+    pi: "\u03C0",
+    varpi: "\u03D6",
+    rho: "\u03C1",
+    varrho: "\u03F1",
+    sigma: "\u03C3",
+    varsigma: "\u03C2",
+    tau: "\u03C4",
+    upsilon: "\u03C5",
+    phi: "\u03D5",
+    varphi: "\u03C6",
+    chi: "\u03C7",
+    psi: "\u03C8",
+    omega: "\u03C9",
+  };
+
+  const TEX_GREEK_UPPER = {
+    Gamma: "\u0393",
+    Delta: "\u0394",
+    Theta: "\u0398",
+    Lambda: "\u039B",
+    Xi: "\u039E",
+    Pi: "\u03A0",
+    Sigma: "\u03A3",
+    Upsilon: "\u03A5",
+    Phi: "\u03A6",
+    Psi: "\u03A8",
+    Omega: "\u03A9",
+  };
+
+  const TEX_OPERATORS = {
+    le: "\u2264",
+    leq: "\u2264",
+    leqslant: "\u2264",
+    ge: "\u2265",
+    geq: "\u2265",
+    geqslant: "\u2265",
+    ne: "\u2260",
+    neq: "\u2260",
+    approx: "\u2248",
+    equiv: "\u2261",
+    sim: "\u223C",
+    simeq: "\u2243",
+    cong: "\u2245",
+    propto: "\u221D",
+    cdot: "\u22C5",
+    cdotp: "\u22C5",
+    cdots: "\u22EF",
+    ldots: "\u2026",
+    dots: "\u2026",
+    vdots: "\u22EE",
+    ddots: "\u22F1",
+    times: "\u00D7",
+    div: "\u00F7",
+    pm: "\u00B1",
+    mp: "\u2213",
+    oplus: "\u2295",
+    otimes: "\u2297",
+    odot: "\u2299",
+    ast: "\u2217",
+    star: "\u22C6",
+    circ: "\u2218",
+    bullet: "\u2022",
+    to: "\u2192",
+    rightarrow: "\u2192",
+    longrightarrow: "\u27F6",
+    leftarrow: "\u2190",
+    longleftarrow: "\u27F5",
+    leftrightarrow: "\u2194",
+    longleftrightarrow: "\u27F7",
+    Rightarrow: "\u21D2",
+    implies: "\u21D2",
+    Leftarrow: "\u21D0",
+    Leftrightarrow: "\u21D4",
+    iff: "\u21D4",
+    mapsto: "\u21A6",
+    uparrow: "\u2191",
+    downarrow: "\u2193",
+    in: "\u2208",
+    notin: "\u2209",
+    ni: "\u220B",
+    subset: "\u2282",
+    subseteq: "\u2286",
+    supset: "\u2283",
+    supseteq: "\u2287",
+    nsubseteq: "\u2288",
+    cup: "\u222A",
+    cap: "\u2229",
+    setminus: "\u2216",
+    forall: "\u2200",
+    exists: "\u2203",
+    nexists: "\u2204",
+    neg: "\u00AC",
+    lnot: "\u00AC",
+    land: "\u2227",
+    wedge: "\u2227",
+    lor: "\u2228",
+    vee: "\u2228",
+    mid: "\u2223",
+    nmid: "\u2224",
+    parallel: "\u2225",
+    perp: "\u22A5",
+    angle: "\u2220",
+    triangle: "\u25B3",
+    partial: "\u2202",
+    nabla: "\u2207",
+    prime: "\u2032",
+    lfloor: "\u230A",
+    rfloor: "\u230B",
+    lceil: "\u2308",
+    rceil: "\u2309",
+    langle: "\u27E8",
+    rangle: "\u27E9",
+    lbrace: "{",
+    rbrace: "}",
+    vert: "|",
+    Vert: "\u2016",
+    backslash: "\\",
+    colon: ":",
+    lt: "<",
+    gt: ">",
+    ll: "\u226A",
+    gg: "\u226B",
+    prec: "\u227A",
+    succ: "\u227B",
+    preceq: "\u2AAF",
+    succeq: "\u2AB0",
+  };
+
+  const TEX_CONSTANTS = {
+    infty: "\u221E",
+    emptyset: "\u2205",
+    varnothing: "\u2205",
+    ell: "\u2113",
+    aleph: "\u2135",
+    hbar: "\u210F",
+  };
+
+  const TEX_BIG_OPERATORS = {
+    sum: "\u2211",
+    prod: "\u220F",
+    coprod: "\u2210",
+    int: "\u222B",
+    iint: "\u222C",
+    iiint: "\u222D",
+    oint: "\u222E",
+    bigcup: "\u22C3",
+    bigcap: "\u22C2",
+    bigoplus: "\u2A01",
+    bigotimes: "\u2A02",
+    bigwedge: "\u22C0",
+    bigvee: "\u22C1",
+    bigsqcup: "\u2A06",
+  };
+
+  const TEX_NAMED_FUNCTIONS = new Set([
+    "sin",
+    "cos",
+    "tan",
+    "cot",
+    "sec",
+    "csc",
+    "arcsin",
+    "arccos",
+    "arctan",
+    "sinh",
+    "cosh",
+    "tanh",
+    "log",
+    "ln",
+    "lg",
+    "exp",
+    "min",
+    "max",
+    "inf",
+    "sup",
+    "lim",
+    "limsup",
+    "liminf",
+    "gcd",
+    "lcm",
+    "deg",
+    "det",
+    "dim",
+    "ker",
+    "arg",
+    "Pr",
+    "hom",
+    "sgn",
+    "mex",
+  ]);
+
+  const TEX_ACCENTS = {
+    overline: { tag: "mover", op: "\u00AF", stretchy: true },
+    underline: { tag: "munder", op: "\u0332", stretchy: true },
+    bar: { tag: "mover", op: "\u00AF", stretchy: false },
+    hat: { tag: "mover", op: "^", stretchy: false },
+    widehat: { tag: "mover", op: "^", stretchy: true },
+    tilde: { tag: "mover", op: "~", stretchy: false },
+    widetilde: { tag: "mover", op: "~", stretchy: true },
+    vec: { tag: "mover", op: "\u2192", stretchy: false },
+    overrightarrow: { tag: "mover", op: "\u2192", stretchy: true },
+    overleftarrow: { tag: "mover", op: "\u2190", stretchy: true },
+    dot: { tag: "mover", op: "\u02D9", stretchy: false },
+    ddot: { tag: "mover", op: "\u00A8", stretchy: false },
+    overbrace: { tag: "mover", op: "\u23DE", stretchy: true },
+    underbrace: { tag: "munder", op: "\u23DF", stretchy: true },
+  };
+
+  const TEX_FONT_VARIANTS = {
+    mathrm: "normal",
+    rm: "normal",
+    mathbf: "bold",
+    bf: "bold",
+    boldsymbol: "bold",
+    mathit: "italic",
+    it: "italic",
+    mathcal: "script",
+    mathbb: "double-struck",
+    mathsf: "sans-serif",
+    mathtt: "monospace",
+    mathfrak: "fraktur",
+  };
+
+  const TEX_BLACKBOARD_MAP = {
+    C: "\u2102",
+    H: "\u210D",
+    N: "\u2115",
+    P: "\u2119",
+    Q: "\u211A",
+    R: "\u211D",
+    Z: "\u2124",
+  };
+
+  const TEX_SPACES = {
+    ",": "0.167em",
+    ":": "0.222em",
+    ";": "0.278em",
+    "!": "-0.167em",
+    " ": "0.25em",
+    quad: "1em",
+    qquad: "2em",
+    enspace: "0.5em",
+    thinspace: "0.167em",
+  };
+
+  const TEX_ESCAPED_CHARS = {
+    "{": "{",
+    "}": "}",
+    "%": "%",
+    "_": "_",
+    "&": "&",
+    "$": "$",
+    "#": "#",
+    "|": "\u2016",
+  };
+
+  const TEX_MATRIX_DELIMS = {
+    pmatrix: ["(", ")"],
+    bmatrix: ["[", "]"],
+    Bmatrix: ["{", "}"],
+    vmatrix: ["|", "|"],
+    Vmatrix: ["\u2016", "\u2016"],
+    matrix: [null, null],
+    smallmatrix: [null, null],
+    array: [null, null],
+    aligned: [null, null],
+    align: [null, null],
+    "align*": [null, null],
+    gathered: [null, null],
+    gather: [null, null],
+    cases: ["{", null],
+  };
+
+  const TEX_IGNORED_COMMANDS = new Set([
+    "displaystyle",
+    "textstyle",
+    "scriptstyle",
+    "scriptscriptstyle",
+    "limits",
+    "nolimits",
+    "big",
+    "Big",
+    "bigg",
+    "Bigg",
+    "bigl",
+    "bigr",
+    "Bigl",
+    "Bigr",
+    "biggl",
+    "biggr",
+    "Biggl",
+    "Biggr",
+    "bigm",
+    "Bigm",
+    "relax",
+    "nonumber",
+    "notag",
+    "mathstrut",
+  ]);
+
+  function texEl(tag, children = [], attrs = {}) {
+    return { ns: "mathml", tag, attrs, children };
+  }
+
+  function texLeaf(tag, text, attrs = {}) {
+    return { ns: "mathml", tag, attrs, text };
+  }
+
+  function texWrapRow(nodes) {
+    if (!nodes || nodes.length === 0) return texEl("mrow", []);
+    if (nodes.length === 1) return nodes[0];
+    return texEl("mrow", nodes);
+  }
+
+  function texTokenize(input) {
+    const tokens = [];
+    const src = String(input || "");
+    let i = 0;
+
+    while (i < src.length) {
+      const ch = src[i];
+
+      // Skip whitespace
+      if (ch === " " || ch === "\t" || ch === "\n" || ch === "\r") {
+        i += 1;
+        continue;
+      }
+
+      // Comment to end of line
+      if (ch === "%") {
+        while (i < src.length && src[i] !== "\n") i += 1;
+        continue;
+      }
+
+      // Command
+      if (ch === "\\") {
+        if (i + 1 >= src.length) {
+          tokens.push({ type: "op", value: "\\" });
+          i += 1;
+          continue;
+        }
+        const next = src[i + 1];
+        if (/[a-zA-Z]/.test(next)) {
+          let j = i + 2;
+          while (j < src.length && /[a-zA-Z]/.test(src[j])) j += 1;
+          const name = src.slice(i + 1, j);
+          // Capture raw brace content for text commands to preserve spaces
+          if (
+            name === "text" ||
+            name === "textrm" ||
+            name === "textbf" ||
+            name === "textit" ||
+            name === "texttt" ||
+            name === "mbox" ||
+            name === "operatorname"
+          ) {
+            let k = j;
+            while (k < src.length && (src[k] === " " || src[k] === "\t")) k += 1;
+            if (src[k] === "{") {
+              let depth = 1;
+              let m = k + 1;
+              while (m < src.length && depth > 0) {
+                if (src[m] === "\\" && m + 1 < src.length) {
+                  m += 2;
+                  continue;
+                }
+                if (src[m] === "{") depth += 1;
+                else if (src[m] === "}") depth -= 1;
+                m += 1;
+              }
+              const rawText = src.slice(k + 1, Math.max(k + 1, m - 1));
+              tokens.push({ type: "rawtext", cmd: name, value: rawText });
+              i = m;
+              continue;
+            }
+          }
+          tokens.push({ type: "cmd", value: name });
+          i = j;
+          continue;
+        }
+
+        if (next === "\\") {
+          tokens.push({ type: "newline", value: "\\\\" });
+          i += 2;
+          continue;
+        }
+
+        tokens.push({ type: "cmd", value: next });
+        i += 2;
+        continue;
+      }
+
+      // Number literal
+      if (/[0-9]/.test(ch)) {
+        let j = i + 1;
+        while (j < src.length && /[0-9]/.test(src[j])) j += 1;
+        if (src[j] === "." && j + 1 < src.length && /[0-9]/.test(src[j + 1])) {
+          j += 1;
+          while (j < src.length && /[0-9]/.test(src[j])) j += 1;
+        }
+        tokens.push({ type: "num", value: src.slice(i, j) });
+        i = j;
+        continue;
+      }
+
+      // ASCII identifier letter
+      if (/[a-zA-Z]/.test(ch)) {
+        tokens.push({ type: "ident", value: ch });
+        i += 1;
+        continue;
+      }
+
+      // Structural punctuation
+      if (ch === "{" || ch === "}" || ch === "^" || ch === "_" || ch === "&" || ch === "'") {
+        tokens.push({ type: ch, value: ch });
+        i += 1;
+        continue;
+      }
+
+      // Other symbols/operators
+      tokens.push({ type: "op", value: ch });
+      i += 1;
+    }
+
+    return tokens;
+  }
+
+  function texApplyVariant(node, variant) {
+    if (!node) return node;
+    if (node.tag === "mi" || node.tag === "mn" || node.tag === "mtext") {
+      let text = node.text || "";
+      if (variant === "double-struck" && TEX_BLACKBOARD_MAP[text]) {
+        return texLeaf("mi", TEX_BLACKBOARD_MAP[text], { ...node.attrs });
+      }
+      return texLeaf(node.tag, text, { ...node.attrs, mathvariant: variant });
+    }
+    if (Array.isArray(node.children)) {
+      return texEl(
+        node.tag,
+        node.children.map((c) => texApplyVariant(c, variant)),
+        { ...node.attrs }
+      );
+    }
+    return node;
+  }
+
+  function texCreateParser(tokens, display) {
+    let pos = 0;
+
+    function peek(offset = 0) {
+      return tokens[pos + offset] || null;
+    }
+
+    function next() {
+      return tokens[pos++] || null;
+    }
+
+    function readDelimiter() {
+      const tok = next();
+      if (!tok) return null;
+      if (tok.type === "op") {
+        if (tok.value === ".") return "";
+        return tok.value;
+      }
+      if (tok.type === "cmd") {
+        if (TEX_ESCAPED_CHARS[tok.value]) return TEX_ESCAPED_CHARS[tok.value];
+        if (TEX_OPERATORS[tok.value]) return TEX_OPERATORS[tok.value];
+        return tok.value;
+      }
+      return tok.value || "";
+    }
+
+    function parseGroupOrAtom() {
+      const tok = peek();
+      if (!tok) return texEl("mrow", []);
+      if (tok.type === "{") {
+        next();
+        const inner = parseSequence((t) => t.type === "}");
+        if (peek()?.type === "}") next();
+        return texWrapRow(inner);
+      }
+      const atom = parseAtom();
+      return atom || texEl("mrow", []);
+    }
+
+    function parseOptionalBracket() {
+      if (peek()?.type === "op" && peek().value === "[") {
+        next();
+        const inner = parseSequence((t) => t.type === "op" && t.value === "]");
+        if (peek()?.type === "op" && peek().value === "]") next();
+        return texWrapRow(inner);
+      }
+      return null;
+    }
+
+    function parseEnvironment(envName) {
+      // Skip column alignment specifier for \begin{array}{cc}
+      if (envName === "array" && peek()?.type === "{") {
+        parseGroupOrAtom();
+      }
+
+      const rows = [];
+      let currentRow = [];
+      let currentCell = [];
+
+      while (pos < tokens.length) {
+        const tok = peek();
+        if (tok.type === "cmd" && tok.value === "end") {
+          next();
+          const endNameNode = parseGroupOrAtom();
+          void endNameNode;
+          break;
+        }
+        if (tok.type === "&") {
+          next();
+          currentRow.push(texEl("mtd", [texWrapRow(currentCell)]));
+          currentCell = [];
+          continue;
+        }
+        if (tok.type === "newline") {
+          next();
+          currentRow.push(texEl("mtd", [texWrapRow(currentCell)]));
+          rows.push(texEl("mtr", currentRow));
+          currentRow = [];
+          currentCell = [];
+          continue;
+        }
+        const expr = parseExpressionItem();
+        if (expr) currentCell.push(expr);
+      }
+
+      if (currentCell.length > 0 || currentRow.length > 0) {
+        currentRow.push(texEl("mtd", [texWrapRow(currentCell)]));
+        rows.push(texEl("mtr", currentRow));
+      }
+
+      const tableAttrs = envName === "cases" ? { columnalign: "left left" } : {};
+      const table = texEl("mtable", rows, tableAttrs);
+      const delims = TEX_MATRIX_DELIMS[envName];
+      if (delims) {
+        const children = [];
+        if (delims[0]) children.push(texLeaf("mo", delims[0], { stretchy: "true", fence: "true" }));
+        children.push(table);
+        if (delims[1]) children.push(texLeaf("mo", delims[1], { stretchy: "true", fence: "true" }));
+        return texWrapRow(children);
+      }
+      return table;
+    }
+
+    function parseAtom() {
+      const tok = peek();
+      if (!tok) return null;
+
+      if (tok.type === "{") {
+        next();
+        const inner = parseSequence((t) => t.type === "}");
+        if (peek()?.type === "}") next();
+        return texWrapRow(inner);
+      }
+
+      if (tok.type === "num") {
+        next();
+        return texLeaf("mn", tok.value);
+      }
+
+      if (tok.type === "ident") {
+        next();
+        return texLeaf("mi", tok.value);
+      }
+
+      if (tok.type === "op") {
+        next();
+        const val = tok.value === "-" ? "\u2212" : tok.value;
+        return texLeaf("mo", val);
+      }
+
+      if (tok.type === "rawtext") {
+        next();
+        const variant =
+          tok.cmd === "textbf"
+            ? "bold"
+            : tok.cmd === "textit"
+            ? "italic"
+            : tok.cmd === "texttt"
+            ? "monospace"
+            : null;
+        const attrs = variant ? { mathvariant: variant } : {};
+        if (tok.cmd === "operatorname") {
+          return texLeaf("mi", tok.value.trim(), { mathvariant: "normal" });
+        }
+        return texLeaf("mtext", tok.value, attrs);
+      }
+
+      if (tok.type === "cmd") {
+        next();
+        const cmd = tok.value;
+
+        if (TEX_IGNORED_COMMANDS.has(cmd)) {
+          return null;
+        }
+
+        if (TEX_SPACES[cmd]) {
+          return texEl("mspace", [], { width: TEX_SPACES[cmd] });
+        }
+
+        if (TEX_ESCAPED_CHARS[cmd]) {
+          return texLeaf("mo", TEX_ESCAPED_CHARS[cmd]);
+        }
+
+        if (TEX_GREEK_LOWER[cmd]) {
+          return texLeaf("mi", TEX_GREEK_LOWER[cmd]);
+        }
+
+        if (TEX_GREEK_UPPER[cmd]) {
+          return texLeaf("mi", TEX_GREEK_UPPER[cmd], { mathvariant: "normal" });
+        }
+
+        if (TEX_CONSTANTS[cmd]) {
+          return texLeaf("mi", TEX_CONSTANTS[cmd], { mathvariant: "normal" });
+        }
+
+        if (TEX_BIG_OPERATORS[cmd]) {
+          return texLeaf("mo", TEX_BIG_OPERATORS[cmd], {
+            largeop: "true",
+            movablelimits: display ? "false" : "true",
+            "data-bigop": "true",
+          });
+        }
+
+        if (TEX_OPERATORS[cmd]) {
+          return texLeaf("mo", TEX_OPERATORS[cmd]);
+        }
+
+        if (TEX_NAMED_FUNCTIONS.has(cmd)) {
+          return texLeaf("mi", cmd, { mathvariant: "normal" });
+        }
+
+        if (cmd === "bmod") {
+          return texLeaf("mo", "mod", { lspace: "0.22em", rspace: "0.22em" });
+        }
+
+        if (cmd === "pmod") {
+          const arg = parseGroupOrAtom();
+          return texEl("mrow", [
+            texEl("mspace", [], { width: "0.45em" }),
+            texLeaf("mo", "("),
+            texLeaf("mi", "mod", { mathvariant: "normal" }),
+            texEl("mspace", [], { width: "0.25em" }),
+            arg,
+            texLeaf("mo", ")"),
+          ]);
+        }
+
+        if (cmd === "mod") {
+          const arg = parseGroupOrAtom();
+          return texEl("mrow", [
+            texEl("mspace", [], { width: "0.45em" }),
+            texLeaf("mi", "mod", { mathvariant: "normal" }),
+            texEl("mspace", [], { width: "0.25em" }),
+            arg,
+          ]);
+        }
+
+        if (cmd === "frac" || cmd === "dfrac" || cmd === "tfrac" || cmd === "cfrac") {
+          const num = parseGroupOrAtom();
+          const den = parseGroupOrAtom();
+          return texEl("mfrac", [num, den]);
+        }
+
+        if (cmd === "binom" || cmd === "dbinom" || cmd === "tbinom") {
+          const top = parseGroupOrAtom();
+          const bot = parseGroupOrAtom();
+          return texEl("mrow", [
+            texLeaf("mo", "(", { stretchy: "true", fence: "true" }),
+            texEl("mfrac", [top, bot], { linethickness: "0" }),
+            texLeaf("mo", ")", { stretchy: "true", fence: "true" }),
+          ]);
+        }
+
+        if (cmd === "sqrt") {
+          const opt = parseOptionalBracket();
+          const body = parseGroupOrAtom();
+          if (opt) {
+            return texEl("mroot", [body, opt]);
+          }
+          return texEl("msqrt", [body]);
+        }
+
+        if (cmd === "left") {
+          const openDelim = readDelimiter();
+          const inner = parseSequence((t) => t.type === "cmd" && t.value === "right");
+          let closeDelim = "";
+          if (peek()?.type === "cmd" && peek().value === "right") {
+            next();
+            closeDelim = readDelimiter() || "";
+          }
+          const children = [];
+          if (openDelim) {
+            children.push(texLeaf("mo", openDelim, { stretchy: "true", fence: "true" }));
+          }
+          children.push(...inner);
+          if (closeDelim) {
+            children.push(texLeaf("mo", closeDelim, { stretchy: "true", fence: "true" }));
+          }
+          return texEl("mrow", children);
+        }
+
+        if (cmd === "right") {
+          // Stray \right without matching \left
+          const d = readDelimiter();
+          return d ? texLeaf("mo", d) : null;
+        }
+
+        if (TEX_ACCENTS[cmd]) {
+          const spec = TEX_ACCENTS[cmd];
+          const base = parseGroupOrAtom();
+          return texEl(
+            spec.tag,
+            [base, texLeaf("mo", spec.op, { stretchy: spec.stretchy ? "true" : "false" })],
+            { accent: spec.tag === "mover" ? "true" : "false" }
+          );
+        }
+
+        if (TEX_FONT_VARIANTS[cmd]) {
+          const variant = TEX_FONT_VARIANTS[cmd];
+          const arg = parseGroupOrAtom();
+          return texApplyVariant(arg, variant);
+        }
+
+        if (cmd === "begin") {
+          let envName = "";
+          if (peek()?.type === "{") {
+            next();
+            while (peek() && peek().type !== "}") {
+              envName += next().value;
+            }
+            if (peek()?.type === "}") next();
+          }
+          return parseEnvironment(envName.trim());
+        }
+
+        if (cmd === "not") {
+          const nextTok = peek();
+          if (nextTok?.type === "cmd" && nextTok.value === "in") {
+            next();
+            return texLeaf("mo", "\u2209");
+          }
+          if (nextTok?.type === "op" && nextTok.value === "=") {
+            next();
+            return texLeaf("mo", "\u2260");
+          }
+          return texLeaf("mo", "\u00AC");
+        }
+
+        // Graceful fallback for unknown commands: never throw or drop content
+        return texLeaf("mtext", `\\${cmd}`, { class: "fc-tex-fallback" });
+      }
+
+      // Consume unexpected token safely
+      next();
+      return texLeaf("mtext", tok.value || "");
+    }
+
+    function parseExpressionItem() {
+      let base = parseAtom();
+      if (!base) return null;
+
+      let sub = null;
+      let sup = null;
+
+      while (pos < tokens.length) {
+        const tok = peek();
+        if (tok.type === "'") {
+          let primes = "";
+          while (peek()?.type === "'") {
+            next();
+            primes += "\u2032";
+          }
+          const primeNode = texLeaf("mo", primes);
+          sup = sup ? texEl("mrow", [sup, primeNode]) : primeNode;
+          continue;
+        }
+        if (tok.type === "_") {
+          next();
+          sub = parseGroupOrAtom();
+          continue;
+        }
+        if (tok.type === "^") {
+          next();
+          sup = parseGroupOrAtom();
+          continue;
+        }
+        if (tok.type === "cmd" && (tok.value === "limits" || tok.value === "nolimits")) {
+          next();
+          continue;
+        }
+        break;
+      }
+
+      if (sub || sup) {
+        const isBigOp = base.attrs && base.attrs["data-bigop"] === "true";
+        const cleanBase = isBigOp
+          ? texLeaf(base.tag, base.text, {
+              largeop: base.attrs.largeop,
+              movablelimits: base.attrs.movablelimits,
+            })
+          : base;
+
+        if (isBigOp && display) {
+          if (sub && sup) return texEl("munderover", [cleanBase, sub, sup]);
+          if (sub) return texEl("munder", [cleanBase, sub]);
+          return texEl("mover", [cleanBase, sup]);
+        }
+
+        if (sub && sup) return texEl("msubsup", [cleanBase, sub, sup]);
+        if (sub) return texEl("msub", [cleanBase, sub]);
+        return texEl("msup", [cleanBase, sup]);
+      }
+
+      if (base.attrs && base.attrs["data-bigop"]) {
+        return texLeaf(base.tag, base.text, {
+          largeop: base.attrs.largeop,
+          movablelimits: base.attrs.movablelimits,
+        });
+      }
+
+      return base;
+    }
+
+    function parseSequence(stopPredicate) {
+      const items = [];
+      while (pos < tokens.length) {
+        const tok = peek();
+        if (stopPredicate && stopPredicate(tok)) break;
+        if (tok.type === "}" || tok.type === "&" || tok.type === "newline") break;
+        if (tok.type === "cmd" && tok.value === "end") break;
+
+        const item = parseExpressionItem();
+        if (item) items.push(item);
+      }
+      return items;
+    }
+
+    return {
+      parse() {
+        return parseSequence(null);
+      },
+    };
+  }
+
+  /**
+   * Convert a TeX math expression (without surrounding $$$ delimiters) into a safe MathML node tree.
+   * @param {string} tex
+   * @param {{ display?: boolean }} [options]
+   * @returns {{ ns: "mathml", tag: "math", attrs: Record<string, string>, children: Array }}
+   */
+  function texToMathml(tex, options = {}) {
+    const display = Boolean(options.display);
+    const cleaned = String(tex ?? "").trim();
+    const attrs = { display: display ? "block" : "inline" };
+
+    if (!cleaned) {
+      return texEl("math", [], attrs);
+    }
+
+    try {
+      const tokens = texTokenize(cleaned);
+      const parser = texCreateParser(tokens, display);
+      const children = parser.parse();
+      return texEl("math", children, attrs);
+    } catch {
+      return texEl("math", [texLeaf("mtext", cleaned, { class: "fc-tex-fallback" })], attrs);
+    }
+  }
+
+  // --- src/core/problemParser.mjs ---
+  /**
+   * Zero-dependency Codeforces problem statement parser & fetcher for Forcecode.
+   * Works identically in Node (unit tests) and Firefox/Zen chrome (browser.xhtml).
+   * Outputs a strict allowlisted AST ({ ns: "xhtml"|"mathml", tag, attrs, children, text })
+   * so privileged chrome UI never touches innerHTML on untrusted remote HTML.
+   */
+
+  const CF_ORIGIN = "https://codeforces.com";
+  const CF_STATEMENT_TIMEOUT_MS = 10000;
+
+  const CF_VOID_TAGS = new Set([
+    "area",
+    "base",
+    "br",
+    "col",
+    "embed",
+    "hr",
+    "img",
+    "input",
+    "link",
+    "meta",
+    "param",
+    "source",
+    "track",
+    "wbr",
+  ]);
+
+  const CF_RAWTEXT_TAGS = new Set(["script", "style", "noscript", "template"]);
+
+  const CF_BLOCK_CLOSES_P = new Set([
+    "address",
+    "article",
+    "aside",
+    "blockquote",
+    "div",
+    "dl",
+    "fieldset",
+    "figcaption",
+    "figure",
+    "footer",
+    "form",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "header",
+    "hr",
+    "main",
+    "nav",
+    "ol",
+    "p",
+    "pre",
+    "section",
+    "table",
+    "ul",
+  ]);
+
+  const CF_NAMED_ENTITIES = {
+    amp: "&",
+    lt: "<",
+    gt: ">",
+    quot: '"',
+    apos: "'",
+    nbsp: "\u00A0",
+    ndash: "\u2013",
+    mdash: "\u2014",
+    minus: "\u2212",
+    times: "\u00D7",
+    le: "\u2264",
+    ge: "\u2265",
+    ne: "\u2260",
+    hellip: "\u2026",
+    laquo: "\u00AB",
+    raquo: "\u00BB",
+    lsquo: "\u2018",
+    rsquo: "\u2019",
+    ldquo: "\u201C",
+    rdquo: "\u201D",
+    copy: "\u00A9",
+    deg: "\u00B0",
+    pm: "\u00B1",
+    middot: "\u00B7",
+  };
+
+  const CF_ALLOWED_TAGS = new Set([
+    "p",
+    "div",
+    "span",
+    "ul",
+    "ol",
+    "li",
+    "pre",
+    "code",
+    "b",
+    "strong",
+    "i",
+    "em",
+    "u",
+    "s",
+    "del",
+    "sub",
+    "sup",
+    "br",
+    "hr",
+    "table",
+    "thead",
+    "tbody",
+    "tfoot",
+    "tr",
+    "th",
+    "td",
+    "blockquote",
+    "img",
+    "a",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "center",
+  ]);
+
+  const CF_CLASS_MAP = {
+    "tex-font-style-bf": "fc-cf-bf",
+    "tex-font-style-it": "fc-cf-it",
+    "tex-font-style-tt": "fc-cf-tt",
+    "tex-font-style-striked": "fc-cf-strike",
+    "tex-font-style-underline": "fc-cf-underline",
+    "tex-font-style-sl": "fc-cf-it",
+    "tex-font-style-sc": "fc-cf-sc",
+    "tex-span": "fc-cf-tex-span",
+    "tex-formula": "fc-cf-img-formula",
+    "tex-graphics": "fc-cf-img",
+    "epigraph-text": "fc-cf-epigraph-text",
+    "epigraph-source": "fc-cf-epigraph-source",
+  };
+
+  const CF_CLOUDFLARE_MARKERS = [
+    "just a moment...",
+    "enable javascript and cookies to continue",
+    "cf-browser-verification",
+    "challenges.cloudflare.com",
+    "attention required! | cloudflare",
+    "checking your browser before accessing",
+  ];
+
+  function cfDecodeEntities(str) {
+    if (!str || !str.includes("&")) return str || "";
+    return str.replace(/&(#x[0-9a-fA-F]+|#[0-9]+|[a-zA-Z]+);/g, (match, body) => {
+      if (body[0] === "#") {
+        const code =
+          body[1] === "x" || body[1] === "X"
+            ? parseInt(body.slice(2), 16)
+            : parseInt(body.slice(1), 10);
+        if (Number.isFinite(code) && code > 0 && code <= 0x10ffff) {
+          try {
+            return String.fromCodePoint(code);
+          } catch {
+            return match;
+          }
+        }
+        return match;
+      }
+      return Object.prototype.hasOwnProperty.call(CF_NAMED_ENTITIES, body)
+        ? CF_NAMED_ENTITIES[body]
+        : match;
+    });
+  }
+
+  function cfParseAttributes(attrText) {
+    const attrs = {};
+    const re = /([^\s=/>"']+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+    let m;
+    while ((m = re.exec(attrText)) !== null) {
+      const name = m[1].toLowerCase();
+      const rawVal = m[2] ?? m[3] ?? m[4] ?? "";
+      attrs[name] = cfDecodeEntities(rawVal);
+    }
+    return attrs;
+  }
+
+  /**
+   * Inert pure-JS HTML parser (handles rawtext script/style, void tags, optional close tags).
+   */
+  function cfParseHtml(html) {
+    const src = String(html || "");
+    const root = { type: "element", tag: "#document", attrs: {}, children: [] };
+    const stack = [root];
+    let i = 0;
+
+    function current() {
+      return stack[stack.length - 1];
+    }
+
+    function pushText(raw) {
+      if (!raw) return;
+      const decoded = cfDecodeEntities(raw);
+      if (!decoded) return;
+      const parent = current();
+      const prev = parent.children[parent.children.length - 1];
+      if (prev && prev.type === "text") {
+        prev.text += decoded;
+      } else {
+        parent.children.push({ type: "text", text: decoded });
+      }
+    }
+
+    while (i < src.length) {
+      const lt = src.indexOf("<", i);
+      if (lt === -1) {
+        pushText(src.slice(i));
+        break;
+      }
+      if (lt > i) {
+        pushText(src.slice(i, lt));
+      }
+
+      // Comment <!-- ... -->
+      if (src.startsWith("<!--", lt)) {
+        const end = src.indexOf("-->", lt + 4);
+        i = end === -1 ? src.length : end + 3;
+        continue;
+      }
+
+      // Doctype / processing instruction <! ... > or <? ... >
+      if (src[lt + 1] === "!" || src[lt + 1] === "?") {
+        const end = src.indexOf(">", lt + 2);
+        i = end === -1 ? src.length : end + 1;
+        continue;
+      }
+
+      // Closing tag </tag>
+      if (src[lt + 1] === "/") {
+        const end = src.indexOf(">", lt + 2);
+        if (end === -1) {
+          i = src.length;
+          break;
+        }
+        const closeTag = src.slice(lt + 2, end).trim().toLowerCase();
+        for (let k = stack.length - 1; k >= 1; k -= 1) {
+          if (stack[k].tag === closeTag) {
+            stack.length = k;
+            break;
+          }
+        }
+        i = end + 1;
+        continue;
+      }
+
+      // Opening tag <tag ...>
+      const tagMatch = /^<([a-zA-Z][a-zA-Z0-9:-]*)/.exec(src.slice(lt));
+      if (!tagMatch) {
+        pushText("<");
+        i = lt + 1;
+        continue;
+      }
+
+      const tag = tagMatch[1].toLowerCase();
+      let j = lt + tagMatch[0].length;
+      let quote = null;
+      while (j < src.length) {
+        const ch = src[j];
+        if (quote) {
+          if (ch === quote) quote = null;
+        } else if (ch === '"' || ch === "'") {
+          quote = ch;
+        } else if (ch === ">") {
+          break;
+        }
+        j += 1;
+      }
+
+      if (j >= src.length) {
+        i = src.length;
+        break;
+      }
+
+      const inner = src.slice(lt + tagMatch[0].length, j);
+      const selfClosing = /\/\s*$/.test(inner) || CF_VOID_TAGS.has(tag);
+      const attrStr = inner.replace(/\/\s*$/, "").trim();
+      const attrs = attrStr ? cfParseAttributes(attrStr) : {};
+      i = j + 1;
+
+      // Skip rawtext content of script/style/noscript/template completely
+      if (CF_RAWTEXT_TAGS.has(tag)) {
+        if (!selfClosing) {
+          const closeRe = new RegExp(`</${tag}\\s*>`, "i");
+          const rest = src.slice(i);
+          const cm = closeRe.exec(rest);
+          i = cm ? i + cm.index + cm[0].length : src.length;
+        }
+        continue;
+      }
+
+      // HTML optional end-tag auto-closing
+      if (CF_BLOCK_CLOSES_P.has(tag) && current().tag === "p") {
+        stack.pop();
+      } else if (tag === "li" && current().tag === "li") {
+        stack.pop();
+      } else if ((tag === "td" || tag === "th") && (current().tag === "td" || current().tag === "th")) {
+        stack.pop();
+      } else if (tag === "tr" && (current().tag === "td" || current().tag === "th")) {
+        stack.pop();
+        if (current().tag === "tr") stack.pop();
+      } else if (tag === "tr" && current().tag === "tr") {
+        stack.pop();
+      }
+
+      const node = { type: "element", tag, attrs, children: [] };
+      current().children.push(node);
+      if (!selfClosing) {
+        stack.push(node);
+      }
+    }
+
+    return root;
+  }
+
+  function cfHasClass(node, cls) {
+    if (!node || node.type !== "element" || !node.attrs.class) return false;
+    return node.attrs.class.split(/\s+/).includes(cls);
+  }
+
+  function cfFindFirst(root, predicate) {
+    if (!root) return null;
+    if (predicate(root)) return root;
+    if (!root.children) return null;
+    for (const child of root.children) {
+      if (child.type === "element") {
+        const found = cfFindFirst(child, predicate);
+        if (found) return found;
+      }
+    }
+    return null;
+  }
+
+  function cfFindAll(root, predicate, out = []) {
+    if (!root) return out;
+    if (predicate(root)) out.push(root);
+    if (root.children) {
+      for (const child of root.children) {
+        if (child.type === "element") {
+          cfFindAll(child, predicate, out);
+        }
+      }
+    }
+    return out;
+  }
+
+  function cfTextContent(node) {
+    if (!node) return "";
+    if (node.type === "text") return node.text;
+    if (!node.children) return "";
+    return node.children.map(cfTextContent).join("");
+  }
+
+  function cfTextWithoutClass(node, excludedClass) {
+    if (!node) return "";
+    if (node.type === "text") return node.text;
+    if (node.type === "element" && cfHasClass(node, excludedClass)) return "";
+    if (!node.children) return "";
+    return node.children.map((c) => cfTextWithoutClass(c, excludedClass)).join("");
+  }
+
+  function cfResolveHttpsUrl(rawUrl) {
+    const trimmed = String(rawUrl || "").trim();
+    if (!trimmed) return null;
+    try {
+      const resolved = new URL(trimmed, CF_ORIGIN);
+      if (resolved.protocol !== "https:") return null;
+      return resolved.href;
+    } catch {
+      return null;
+    }
+  }
+
+  function cfParseTimeLimitMs(text) {
+    const clean = String(text || "").trim().toLowerCase();
+    const msMatch = /([\d.]+)\s*(?:ms|millisecond)/i.exec(clean);
+    if (msMatch) {
+      const val = Number.parseFloat(msMatch[1]);
+      if (Number.isFinite(val) && val > 0) return Math.round(val);
+    }
+    const secMatch = /([\d.]+)\s*(?:s|sec|second)/i.exec(clean);
+    if (secMatch) {
+      const val = Number.parseFloat(secMatch[1]);
+      if (Number.isFinite(val) && val > 0) return Math.round(val * 1000);
+    }
+    return 2000;
+  }
+
+  function cfParseMemoryLimitMb(text) {
+    const clean = String(text || "").trim().toLowerCase();
+    const gbMatch = /([\d.]+)\s*(?:gb|gigabyte)/i.exec(clean);
+    if (gbMatch) {
+      const val = Number.parseFloat(gbMatch[1]);
+      if (Number.isFinite(val) && val > 0) return Math.round(val * 1024);
+    }
+    const mbMatch = /([\d.]+)\s*(?:mb|megabyte)/i.exec(clean);
+    if (mbMatch) {
+      const val = Number.parseFloat(mbMatch[1]);
+      if (Number.isFinite(val) && val > 0) return Math.round(val);
+    }
+    return 256;
+  }
+
+  function cfParseIoSpec(text, isInput) {
+    const clean = String(text || "").replace(/\s+/g, " ").trim();
+    if (!clean) {
+      return isInput ? { type: "stdin" } : { type: "stdout" };
+    }
+    const lower = clean.toLowerCase();
+    if (
+      lower.includes("standard input") ||
+      lower.includes("standard output") ||
+      lower === "stdin" ||
+      lower === "stdout"
+    ) {
+      return isInput ? { type: "stdin" } : { type: "stdout" };
+    }
+    return { type: "file", fileName: clean };
+  }
+
+  function cfExtractPreText(preNode) {
+    if (!preNode) return "";
+    const lineDivs = cfFindAll(preNode, (n) => n.type === "element" && cfHasClass(n, "test-example-line"));
+    if (lineDivs.length > 0) {
+      const lines = lineDivs.map((div) => cfTextContent(div).replace(/\r\n?/g, "\n"));
+      return lines.join("\n").replace(/^\n+|\n+$/g, "");
+    }
+
+    // Legacy format: <br> tags or raw newlines inside <pre>
+    function walkPre(n) {
+      if (n.type === "text") return n.text;
+      if (n.type === "element") {
+        if (n.tag === "br") return "\n";
+        const inner = (n.children || []).map(walkPre).join("");
+        if (n.tag === "div" || n.tag === "p") return `${inner}\n`;
+        return inner;
+      }
+      return "";
+    }
+
+    return walkPre(preNode)
+      .replace(/\r\n?/g, "\n")
+      .replace(/^\n+/, "")
+      .replace(/\n+$/, "");
+  }
+
+  function cfExtractSamples(problemStatementNode) {
+    const samples = [];
+    const sampleTestsRoot = cfFindFirst(
+      problemStatementNode,
+      (n) => n.type === "element" && cfHasClass(n, "sample-tests")
+    );
+    if (!sampleTestsRoot) return samples;
+
+    const sampleBlocks = cfFindAll(
+      sampleTestsRoot,
+      (n) => n.type === "element" && cfHasClass(n, "sample-test")
+    );
+
+    for (const block of sampleBlocks) {
+      const inputs = cfFindAll(block, (n) => n.type === "element" && cfHasClass(n, "input"));
+      const outputs = cfFindAll(block, (n) => n.type === "element" && cfHasClass(n, "output"));
+      const count = Math.max(inputs.length, outputs.length);
+
+      for (let idx = 0; idx < count; idx += 1) {
+        const inPre = inputs[idx] ? cfFindFirst(inputs[idx], (n) => n.tag === "pre") : null;
+        const outPre = outputs[idx] ? cfFindFirst(outputs[idx], (n) => n.tag === "pre") : null;
+        const inputText = inPre ? cfExtractPreText(inPre) : "";
+        const outputText = outPre ? cfExtractPreText(outPre) : "";
+        samples.push({ input: inputText, output: outputText });
+      }
+    }
+
+    return samples;
+  }
+
+  /**
+   * Split plain text containing Codeforces $$$$$$...$$$$$$ (display) and $$$...$$$ (inline)
+   * math delimiters into safe XHTML text nodes and MathML AST nodes.
+   */
+  function cfSplitMathText(text) {
+    const src = String(text || "");
+    if (!src.includes("$$$")) {
+      return src ? [{ ns: "xhtml", tag: "#text", attrs: {}, text: src }] : [];
+    }
+
+    const out = [];
+    const re = /\$\$\$\$\$\$([\s\S]+?)\$\$\$\$\$\$|\$\$\$([\s\S]+?)\$\$\$/g;
+    let lastIdx = 0;
+    let match;
+
+    while ((match = re.exec(src)) !== null) {
+      if (match.index > lastIdx) {
+        out.push({
+          ns: "xhtml",
+          tag: "#text",
+          attrs: {},
+          text: src.slice(lastIdx, match.index),
+        });
+      }
+      const isDisplay = match[1] !== undefined;
+      const tex = isDisplay ? match[1] : match[2];
+      out.push(texToMathml(tex, { display: isDisplay }));
+      lastIdx = re.lastIndex;
+    }
+
+    if (lastIdx < src.length) {
+      out.push({
+        ns: "xhtml",
+        tag: "#text",
+        attrs: {},
+        text: src.slice(lastIdx),
+      });
+    }
+
+    return out;
+  }
+
+  function cfSanitizeNode(node, insidePre = false) {
+    if (!node) return [];
+
+    if (node.type === "text") {
+      if (insidePre) {
+        return [{ ns: "xhtml", tag: "#text", attrs: {}, text: node.text }];
+      }
+      return cfSplitMathText(node.text);
+    }
+
+    if (node.type !== "element") return [];
+
+    const tag = node.tag;
+
+    // Drop dangerous / unsupported containers completely
+    if (
+      tag === "script" ||
+      tag === "style" ||
+      tag === "iframe" ||
+      tag === "object" ||
+      tag === "embed" ||
+      tag === "svg" ||
+      tag === "form" ||
+      tag === "input" ||
+      tag === "button"
+    ) {
+      return [];
+    }
+
+    // Skip section-title inside sections since we hoist it into section.title
+    if (cfHasClass(node, "section-title")) {
+      return [];
+    }
+
+    const nextInsidePre = insidePre || tag === "pre" || tag === "code";
+
+    // Unwrap unknown non-dangerous wrapper tags into their sanitized children
+    if (!CF_ALLOWED_TAGS.has(tag)) {
+      const flat = [];
+      for (const child of node.children || []) {
+        flat.push(...cfSanitizeNode(child, nextInsidePre));
+      }
+      return flat;
+    }
+
+    const safeTag = tag === "center" ? "div" : tag;
+    const safeAttrs = {};
+
+    // Map allowlisted CF classes to safe fc-cf-* classes
+    const mappedClasses = [];
+    if (tag === "center") mappedClasses.push("fc-cf-center");
+    if (node.attrs.class) {
+      for (const cls of node.attrs.class.split(/\s+/)) {
+        if (CF_CLASS_MAP[cls] && !mappedClasses.includes(CF_CLASS_MAP[cls])) {
+          mappedClasses.push(CF_CLASS_MAP[cls]);
+        }
+      }
+    }
+    if (mappedClasses.length > 0) {
+      safeAttrs.class = mappedClasses.join(" ");
+    }
+
+    if (safeTag === "img") {
+      const resolved = cfResolveHttpsUrl(node.attrs.src);
+      if (!resolved) return [];
+      safeAttrs.src = resolved;
+      if (node.attrs.alt) safeAttrs.alt = node.attrs.alt;
+      safeAttrs.referrerpolicy = "no-referrer";
+      return [{ ns: "xhtml", tag: "img", attrs: safeAttrs, children: [] }];
+    }
+
+    if (safeTag === "a") {
+      const resolved = cfResolveHttpsUrl(node.attrs.href);
+      if (resolved) {
+        safeAttrs.href = resolved;
+        safeAttrs.rel = "noopener noreferrer";
+      }
+    }
+
+    if (safeTag === "td" || safeTag === "th") {
+      const colspan = Number.parseInt(node.attrs.colspan, 10);
+      const rowspan = Number.parseInt(node.attrs.rowspan, 10);
+      if (Number.isFinite(colspan) && colspan > 1 && colspan <= 20) {
+        safeAttrs.colspan = String(colspan);
+      }
+      if (Number.isFinite(rowspan) && rowspan > 1 && rowspan <= 50) {
+        safeAttrs.rowspan = String(rowspan);
+      }
+    }
+
+    if (safeTag === "br" || safeTag === "hr") {
+      return [{ ns: "xhtml", tag: safeTag, attrs: safeAttrs, children: [] }];
+    }
+
+    const children = [];
+    for (const child of node.children || []) {
+      children.push(...cfSanitizeNode(child, nextInsidePre));
+    }
+
+    return [{ ns: "xhtml", tag: safeTag, attrs: safeAttrs, children }];
+  }
+
+  function cfHasMeaningfulContent(nodes) {
+    for (const n of nodes || []) {
+      if (n.tag === "#text" && n.text && n.text.trim()) return true;
+      if (n.tag === "img" || n.ns === "mathml") return true;
+      if (n.children && cfHasMeaningfulContent(n.children)) return true;
+    }
+    return false;
+  }
+
+  function cfExtractSectionTitle(sectionNode, fallbackTitle) {
+    const titleEl = cfFindFirst(
+      sectionNode,
+      (n) => n.type === "element" && cfHasClass(n, "section-title")
+    );
+    const text = titleEl ? cfTextContent(titleEl).replace(/\s+/g, " ").trim() : "";
+    return text || fallbackTitle;
+  }
+
+  function cfExtractContestGroup(doc, fallbackGroup) {
+    const rtable = cfFindFirst(doc, (n) => n.type === "element" && cfHasClass(n, "rtable"));
+    if (rtable) {
+      const link = cfFindFirst(rtable, (n) => n.type === "element" && n.tag === "a");
+      const contestName = link ? cfTextContent(link).replace(/\s+/g, " ").trim() : "";
+      if (contestName) return `Codeforces - ${contestName}`;
+    }
+    return fallbackGroup || "Codeforces";
+  }
+
+  /**
+   * Detect Cloudflare challenge / anti-bot HTML pages.
+   * @param {string} html
+   * @param {number} [status]
+   * @param {string} [cfMitigatedHeader]
+   * @returns {boolean}
+   */
+  function isCloudflareChallenge(html, status = 200, cfMitigatedHeader = "") {
+    if (String(cfMitigatedHeader || "").toLowerCase().includes("challenge")) {
+      return true;
+    }
+    const lower = String(html || "").toLowerCase();
+    if ((status === 403 || status === 503) && lower.includes("cloudflare")) {
+      return true;
+    }
+    for (const marker of CF_CLOUDFLARE_MARKERS) {
+      if (lower.includes(marker)) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Parse a Codeforces problem HTML page into a safe structured problem object.
+   * Returns null if `.problem-statement` is not found in the HTML.
+   *
+   * @param {string} html
+   * @param {{ contestId?: number, index?: string, name?: string, group?: string, url?: string }} [problemMeta]
+   */
+  function parseProblemStatement(html, problemMeta = {}) {
+    const doc = cfParseHtml(html);
+    const root = cfFindFirst(
+      doc,
+      (n) => n.type === "element" && cfHasClass(n, "problem-statement")
+    );
+    if (!root) return null;
+
+    const header = cfFindFirst(root, (n) => n.type === "element" && cfHasClass(n, "header"));
+    const titleNode = header
+      ? cfFindFirst(header, (n) => n.type === "element" && cfHasClass(n, "title"))
+      : null;
+    const timeNode = header
+      ? cfFindFirst(header, (n) => n.type === "element" && cfHasClass(n, "time-limit"))
+      : null;
+    const memNode = header
+      ? cfFindFirst(header, (n) => n.type === "element" && cfHasClass(n, "memory-limit"))
+      : null;
+    const inFileNode = header
+      ? cfFindFirst(header, (n) => n.type === "element" && cfHasClass(n, "input-file"))
+      : null;
+    const outFileNode = header
+      ? cfFindFirst(header, (n) => n.type === "element" && cfHasClass(n, "output-file"))
+      : null;
+
+    const rawTitle = titleNode ? cfTextContent(titleNode).replace(/\s+/g, " ").trim() : "";
+    const key = problemKey(problemMeta) || "";
+    const name = rawTitle || problemMeta.name || key || "Codeforces Problem";
+    const url = problemMeta.url || problemUrl(problemMeta);
+    const group = cfExtractContestGroup(doc, problemMeta.group);
+
+    const timeText = timeNode ? cfTextWithoutClass(timeNode, "property-title") : "";
+    const memText = memNode ? cfTextWithoutClass(memNode, "property-title") : "";
+    const inFileText = inFileNode ? cfTextWithoutClass(inFileNode, "property-title") : "";
+    const outFileText = outFileNode ? cfTextWithoutClass(outFileNode, "property-title") : "";
+
+    const timeLimitMs = cfParseTimeLimitMs(timeText);
+    const memoryLimitMb = cfParseMemoryLimitMb(memText);
+    const input = cfParseIoSpec(inFileText, true);
+    const output = cfParseIoSpec(outFileText, false);
+    const samples = cfExtractSamples(root);
+
+    const sections = [];
+    let interactive = false;
+
+    for (const child of root.children || []) {
+      if (child.type !== "element") continue;
+      if (cfHasClass(child, "header") || cfHasClass(child, "sample-tests")) continue;
+
+      let kind = "statement";
+      let title = "";
+
+      if (cfHasClass(child, "epigraph")) {
+        kind = "epigraph";
+        title = "";
+      } else if (cfHasClass(child, "input-specification")) {
+        kind = "input";
+        title = cfExtractSectionTitle(child, "Input");
+      } else if (cfHasClass(child, "output-specification")) {
+        kind = "output";
+        title = cfExtractSectionTitle(child, "Output");
+      } else if (cfHasClass(child, "interaction")) {
+        kind = "interaction";
+        title = cfExtractSectionTitle(child, "Interaction");
+        interactive = true;
+      } else if (cfHasClass(child, "scoring")) {
+        kind = "scoring";
+        title = cfExtractSectionTitle(child, "Scoring");
+      } else if (cfHasClass(child, "note")) {
+        kind = "note";
+        title = cfExtractSectionTitle(child, "Note");
+      } else {
+        kind = "statement";
+        title = cfExtractSectionTitle(child, "");
+      }
+
+      const sanitizedChildren = [];
+      for (const sub of child.children || []) {
+        sanitizedChildren.push(...cfSanitizeNode(sub, false));
+      }
+
+      if (cfHasMeaningfulContent(sanitizedChildren)) {
+        sections.push({ kind, title, nodes: sanitizedChildren });
+      }
+    }
+
+    // Secondary interactive heuristic: some older CF interactive problems omit .interaction class
+    if (!interactive) {
+      const rawStatementText = cfTextContent(root).toLowerCase();
+      if (
+        rawStatementText.includes("this is an interactive problem") ||
+        rawStatementText.includes("this is an interactive task")
+      ) {
+        interactive = true;
+      }
+    }
+
+    return {
+      key,
+      contestId: problemMeta.contestId ?? null,
+      index: problemMeta.index ? String(problemMeta.index).trim().toUpperCase() : "",
+      name,
+      group,
+      url,
+      timeLimitMs,
+      memoryLimitMb,
+      interactive,
+      input,
+      output,
+      samples,
+      sections,
+    };
+  }
+
+  function cfCreateTimeoutSignal(timeoutMs) {
+    if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") {
+      return AbortSignal.timeout(timeoutMs);
+    }
+    return undefined;
+  }
+
+  /**
+   * Fetch and parse a Codeforces problem statement with graceful Cloudflare/403/timeout handling.
+   * @param {{ contestId: number, index: string, name?: string }} problem
+   * @param {typeof fetch} [fetchFn]
+   * @param {{ timeoutMs?: number }} [options]
+   */
+  async function fetchProblemStatement(
+    problem,
+    fetchFn = globalThis.fetch,
+    options = {}
+  ) {
+    if (!problem || problem.contestId == null || !problem.index) {
+      return {
+        ok: false,
+        cloudflare: false,
+        error: "Invalid problem metadata.",
+      };
+    }
+
+    const url = problemUrl(problem);
+    const timeoutMs = Number.isFinite(options.timeoutMs)
+      ? options.timeoutMs
+      : CF_STATEMENT_TIMEOUT_MS;
+
+    try {
+      const fetchOpts = {
+        credentials: "include",
+        cache: "no-store",
+      };
+      const signal = cfCreateTimeoutSignal(timeoutMs);
+      if (signal) fetchOpts.signal = signal;
+
+      const res = await fetchFn(url, fetchOpts);
+      const html = await res.text();
+      const cfMitigated =
+        typeof res.headers?.get === "function" ? res.headers.get("cf-mitigated") || "" : "";
+
+      if (res.status === 429) {
+        return {
+          ok: false,
+          cloudflare: false,
+          rateLimited: true,
+          status: 429,
+          error: "Codeforces rate limit reached. Please try again in a moment.",
+        };
+      }
+
+      if (isCloudflareChallenge(html, res.status, cfMitigated)) {
+        return {
+          ok: false,
+          cloudflare: true,
+          status: res.status,
+          error: "Codeforces requires a browser check to load this statement.",
+        };
+      }
+
+      if (!res.ok) {
+        return {
+          ok: false,
+          cloudflare: false,
+          status: res.status,
+          error: `Codeforces returned HTTP ${res.status}.`,
+        };
+      }
+
+      const statement = parseProblemStatement(html, { ...problem, url });
+      if (!statement) {
+        return {
+          ok: false,
+          cloudflare: false,
+          status: res.status,
+          error: "Problem statement was not found in the Codeforces response.",
+        };
+      }
+
+      return {
+        ok: true,
+        cloudflare: false,
+        status: res.status,
+        statement,
+      };
+    } catch (err) {
+      const isTimeout = err?.name === "TimeoutError" || err?.name === "AbortError";
+      return {
+        ok: false,
+        cloudflare: false,
+        error: isTimeout
+          ? "Timed out while loading problem statement from Codeforces."
+          : `Failed to fetch problem statement: ${err?.message || String(err)}`,
+      };
+    }
+  }
+
+  // --- src/core/vscodeCph.mjs ---
+  /**
+   * Pure ESM VS Code URI + Competitive Programming Helper (CPH) integration helpers.
+   * Zero external dependencies; compatible with both Node unit tests and Firefox/Zen chrome runtime.
+   */
+
+  const CPH_DEFAULT_PORT = 27121;
+  const CPH_DEFAULT_TIMEOUT_MS = 45000;
+  const CPH_DEFAULT_INTERVAL_MS = 750;
+  const CPH_DEFAULT_ATTEMPT_TIMEOUT_MS = 1500;
+
+  function _generateBatchUuid() {
+    if (typeof globalThis.crypto?.randomUUID === "function") {
+      return globalThis.crypto.randomUUID();
+    }
+    // Fallback RFC4122 v4-like UUID if crypto.randomUUID is unavailable
+    return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (ch) => {
+      const r = Math.floor(Math.random() * 16);
+      const v = ch === "x" ? r : (r & 0x3) | 0x8;
+      return v.toString(16);
+    });
+  }
+
+  function _toJavaTaskClass(name) {
+    const cleaned = String(name || "")
+      .replace(/[^A-Za-z0-9]+/g, " ")
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+      .join("");
+    if (!cleaned) return "Task";
+    return /^[0-9]/.test(cleaned) ? `Task${cleaned}` : cleaned;
+  }
+
+  function _ensureTrailingNewline(value) {
+    const str = String(value ?? "").replace(/\r\n/g, "\n");
+    if (!str) return "";
+    return str.endsWith("\n") ? str : `${str}\n`;
+  }
+
+  function _normalizeIoSpec(spec, defaultType) {
+    if (
+      spec &&
+      typeof spec === "object" &&
+      spec.type === "file" &&
+      typeof spec.fileName === "string" &&
+      spec.fileName.trim()
+    ) {
+      return {
+        type: "file",
+        fileName: spec.fileName.trim(),
+      };
+    }
+    return { type: defaultType };
+  }
+
+  function _normalizePort(port) {
+    const parsed = Number.parseInt(String(port ?? ""), 10);
+    if (Number.isInteger(parsed) && parsed >= 1 && parsed <= 65535) {
+      return parsed;
+    }
+    return CPH_DEFAULT_PORT;
+  }
+
+  /**
+   * Normalizes a local Windows filesystem path into a VS Code URI (`vscode://file/D:/...`).
+   * Returns an empty string if the path is empty, invalid, lacks a drive prefix, or contains traversal segments.
+   */
+  function buildVscodeFileUri(localPath) {
+    if (typeof localPath !== "string") return "";
+    const trimmed = localPath.trim();
+    if (!trimmed || /[\x00-\x1f]/.test(trimmed)) return "";
+
+    let normalized = trimmed.replace(/\\/g, "/").replace(/\/{2,}/g, "/");
+    if (!/^[A-Za-z]:\//.test(normalized)) {
+      return "";
+    }
+
+    // Strip trailing slashes unless it's literally a drive root like "D:/"
+    if (normalized.length > 3) {
+      normalized = normalized.replace(/\/+$/, "");
+    }
+
+    const parts = normalized.split("/");
+    const drive = parts[0]; // e.g. "D:"
+    const rest = parts.slice(1).filter((seg) => seg.length > 0);
+
+    for (const seg of rest) {
+      if (seg === "." || seg === "..") {
+        return "";
+      }
+    }
+
+    if (rest.length === 0) {
+      return `vscode://file/${drive}/`;
+    }
+
+    const encoded = rest.map((seg) => encodeURIComponent(seg)).join("/");
+    return `vscode://file/${drive}/${encoded}`;
+  }
+
+  /**
+   * Produces a safe `${contestId}${index}.cpp` filename strictly matching `^[A-Za-z0-9_-]+\.cpp$`.
+   */
+  function sanitizeProblemFilename(problem) {
+    const rawContest =
+      problem && problem.contestId != null
+        ? String(problem.contestId).replace(/[^A-Za-z0-9_-]/g, "")
+        : "";
+    const rawIndex =
+      problem && problem.index != null
+        ? String(problem.index).trim().toUpperCase().replace(/[^A-Za-z0-9_-]/g, "")
+        : "";
+
+    let base = `${rawContest}${rawIndex}`;
+    if (!base && problem && typeof problem.name === "string") {
+      base = problem.name.replace(/[^A-Za-z0-9_-]+/g, "_").replace(/^_+|_+$/g, "");
+    }
+    if (!base) {
+      base = "solution";
+    }
+
+    return `${base}.cpp`;
+  }
+
+  /**
+   * Builds the exact Competitive Companion JSON payload expected by CPH (`POST http://127.0.0.1:27121/`).
+   * Works cleanly even when `parsedStatement` is null or partial.
+   */
+  function buildCphPayload(parsedStatement, problemMeta, options = {}) {
+    const stmt = parsedStatement && typeof parsedStatement === "object" ? parsedStatement : null;
+    const meta = problemMeta && typeof problemMeta === "object" ? problemMeta : null;
+
+    const key = problemKey(meta) || (stmt?.key ? String(stmt.key) : "");
+    const fallbackName =
+      meta?.index && meta?.name
+        ? `${String(meta.index).trim().toUpperCase()}. ${meta.name}`
+        : meta?.name || key || "Codeforces Problem";
+
+    const name =
+      typeof stmt?.name === "string" && stmt.name.trim() ? stmt.name.trim() : fallbackName;
+    const group =
+      typeof stmt?.group === "string" && stmt.group.trim()
+        ? stmt.group.trim()
+        : "Codeforces - Problemset";
+    const url =
+      typeof stmt?.url === "string" && stmt.url.trim()
+        ? stmt.url.trim()
+        : problemUrl(meta);
+
+    const rawTime = Number(stmt?.timeLimitMs ?? stmt?.timeLimit);
+    const timeLimit =
+      Number.isFinite(rawTime) && rawTime > 0 ? Math.round(rawTime) : 2000;
+
+    const rawMemory = Number(stmt?.memoryLimitMb ?? stmt?.memoryLimit);
+    const memoryLimit =
+      Number.isFinite(rawMemory) && rawMemory > 0 ? Math.round(rawMemory) : 256;
+
+    const rawSamples = Array.isArray(stmt?.samples)
+      ? stmt.samples
+      : Array.isArray(stmt?.tests)
+      ? stmt.tests
+      : [];
+
+    const tests = rawSamples
+      .filter((t) => t && typeof t === "object")
+      .map((t) => ({
+        input: _ensureTrailingNewline(t.input),
+        output: _ensureTrailingNewline(t.output),
+      }));
+
+    const batchId =
+      typeof options.batchId === "string" && options.batchId.trim()
+        ? options.batchId.trim()
+        : _generateBatchUuid();
+
+    return {
+      name,
+      group,
+      url,
+      interactive: Boolean(stmt?.interactive),
+      memoryLimit,
+      timeLimit,
+      tests,
+      testType: "single",
+      input: _normalizeIoSpec(stmt?.input, "stdin"),
+      output: _normalizeIoSpec(stmt?.output, "stdout"),
+      languages: {
+        java: {
+          mainClass: "Main",
+          taskClass: _toJavaTaskClass(name),
+        },
+      },
+      batch: {
+        id: batchId,
+        size: 1,
+      },
+    };
+  }
+
+  function _sleepAbortable(ms, signal) {
+    if (signal?.aborted) {
+      return Promise.resolve();
+    }
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (signal) {
+          try {
+            signal.removeEventListener("abort", onAbort);
+          } catch {}
+        }
+        resolve();
+      };
+      const onAbort = () => finish();
+      const timer = setTimeout(finish, Math.max(0, ms));
+      if (signal) {
+        signal.addEventListener("abort", onAbort, { once: true });
+      }
+    });
+  }
+
+  function _createAttemptAbortControl(outerSignal, attemptTimeoutMs) {
+    if (typeof AbortController !== "function") {
+      return { signal: outerSignal, cleanup: () => {} };
+    }
+    const controller = new AbortController();
+    const onOuterAbort = () => {
+      try {
+        controller.abort(outerSignal?.reason);
+      } catch {}
+    };
+
+    if (outerSignal?.aborted) {
+      onOuterAbort();
+      return { signal: controller.signal, cleanup: () => {} };
+    }
+
+    if (outerSignal) {
+      outerSignal.addEventListener("abort", onOuterAbort, { once: true });
+    }
+
+    let timer = null;
+    if (Number.isFinite(attemptTimeoutMs) && attemptTimeoutMs > 0) {
+      timer = setTimeout(() => {
+        try {
+          controller.abort(new Error(`CPH attempt timed out after ${attemptTimeoutMs}ms`));
+        } catch {}
+      }, attemptTimeoutMs);
+    }
+
+    const cleanup = () => {
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      if (outerSignal) {
+        try {
+          outerSignal.removeEventListener("abort", onOuterAbort);
+        } catch {}
+      }
+    };
+
+    return { signal: controller.signal, cleanup };
+  }
+
+  /**
+   * Retries POSTing a Competitive Companion JSON payload to CPH on localhost until it succeeds, is aborted, or times out.
+   */
+  async function postToCphWithRetry(payload, options = {}) {
+    const port = _normalizePort(options.port);
+    const host =
+      typeof options.host === "string" && options.host.trim()
+        ? options.host.trim()
+        : "127.0.0.1";
+    const fetchFn = typeof options.fetchFn === "function" ? options.fetchFn : globalThis.fetch;
+    const timeoutMs =
+      Number.isFinite(options.timeoutMs) && options.timeoutMs >= 0
+        ? options.timeoutMs
+        : CPH_DEFAULT_TIMEOUT_MS;
+    const intervalMs =
+      Number.isFinite(options.intervalMs) && options.intervalMs > 0
+        ? options.intervalMs
+        : CPH_DEFAULT_INTERVAL_MS;
+    const attemptTimeoutMs =
+      Number.isFinite(options.attemptTimeoutMs) && options.attemptTimeoutMs > 0
+        ? options.attemptTimeoutMs
+        : CPH_DEFAULT_ATTEMPT_TIMEOUT_MS;
+    const signal = options.signal || null;
+    const onProgress = typeof options.onProgress === "function" ? options.onProgress : null;
+    const customSleepFn = typeof options.sleepFn === "function" ? options.sleepFn : null;
+    const nowFn = typeof options.nowFn === "function" ? options.nowFn : () => Date.now();
+
+    if (typeof fetchFn !== "function") {
+      return { ok: false, aborted: false, error: "fetch is not available", attempts: 0 };
+    }
+
+    if (signal?.aborted) {
+      return { ok: false, aborted: true, attempts: 0 };
+    }
+
+    const endpoint = `http://${host}:${port}/`;
+    const body = JSON.stringify(payload);
+    const startMs = nowFn();
+    let attempts = 0;
+    let lastError = "";
+
+    while (true) {
+      if (signal?.aborted) {
+        return { ok: false, aborted: true, attempts };
+      }
+
+      attempts += 1;
+      const attemptControl = _createAttemptAbortControl(signal, attemptTimeoutMs);
+      try {
+        const res = await fetchFn(endpoint, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body,
+          signal: attemptControl.signal,
+        });
+
+        if (signal?.aborted) {
+          return { ok: false, aborted: true, attempts };
+        }
+
+        if (res && (res.ok || (res.status >= 200 && res.status < 300))) {
+          return { ok: true, attempts, status: res.status ?? 200 };
+        }
+        lastError = `CPH returned HTTP ${res?.status ?? "unknown"}`;
+      } catch (err) {
+        if (signal?.aborted) {
+          return { ok: false, aborted: true, attempts };
+        }
+        lastError = err?.message || String(err);
+      } finally {
+        attemptControl.cleanup();
+      }
+
+      const elapsedMs = Math.max(0, nowFn() - startMs);
+      const remainingMs = Math.max(0, timeoutMs - elapsedMs);
+
+      if (onProgress) {
+        try {
+          onProgress({ elapsedMs, remainingMs, attempts });
+        } catch {}
+      }
+
+      if (remainingMs <= 0) {
+        return {
+          ok: false,
+          aborted: false,
+          error: lastError || "Timed out waiting for CPH",
+          attempts,
+        };
+      }
+
+      const waitMs = Math.min(intervalMs, remainingMs);
+      if (customSleepFn) {
+        await customSleepFn(waitMs, signal);
+      } else {
+        await _sleepAbortable(waitMs, signal);
+      }
+
+      if (signal?.aborted) {
+        return { ok: false, aborted: true, attempts };
+      }
+    }
+  }
+
+  /**
+   * Returns user template content (if non-empty) or a minimal C++20 starter for the IOUtils fallback.
+   */
+  function buildFallbackCppContent(problem, templateContent = "") {
+    if (typeof templateContent === "string" && templateContent.trim().length > 0) {
+      return templateContent;
+    }
+
+    const key = problemKey(problem);
+    const title = problem?.name ? `${key ? `${key} - ` : ""}${problem.name}` : key || "Codeforces Problem";
+    const ratingSuffix = Number.isFinite(problem?.rating) ? ` (${problem.rating})` : "";
+    const url = problemUrl(problem);
+
+    return [
+      `// ${title}${ratingSuffix}`,
+      `// ${url}`,
+      "",
+      "#include <bits/stdc++.h>",
+      "using namespace std;",
+      "",
+      "int main() {",
+      "    ios::sync_with_stdio(false);",
+      "    cin.tie(nullptr);",
+      "",
+      "    ",
+      "    return 0;",
+      "}",
+      "",
+    ].join("\n");
   }
 
   // --- src/core/dailyProblem.mjs ---
@@ -560,6 +2791,11 @@
       return Math.min(max, Math.max(min, n));
     };
 
+    const rawDailyMin = clampNum(partial.dailyMinRating, DEFAULT_CONFIG.dailyMinRating, 800, 3500);
+    const rawDailyMax = clampNum(partial.dailyMaxRating, DEFAULT_CONFIG.dailyMaxRating, 800, 3500);
+    const rawLockMin = clampNum(partial.lockMinRating, DEFAULT_CONFIG.lockMinRating, 800, 3500);
+    const rawLockMax = clampNum(partial.lockMaxRating, DEFAULT_CONFIG.lockMaxRating, 800, 3500);
+
     return {
       ...DEFAULT_CONFIG,
       ...partial,
@@ -568,10 +2804,10 @@
         partial.dailyEnabled !== undefined
           ? Boolean(partial.dailyEnabled)
           : DEFAULT_CONFIG.dailyEnabled,
-      dailyMinRating: clampNum(partial.dailyMinRating, DEFAULT_CONFIG.dailyMinRating, 800, 3500),
-      dailyMaxRating: clampNum(partial.dailyMaxRating, DEFAULT_CONFIG.dailyMaxRating, 800, 3500),
-      lockMinRating: clampNum(partial.lockMinRating, DEFAULT_CONFIG.lockMinRating, 800, 3500),
-      lockMaxRating: clampNum(partial.lockMaxRating, DEFAULT_CONFIG.lockMaxRating, 800, 3500),
+      dailyMinRating: Math.min(rawDailyMin, rawDailyMax),
+      dailyMaxRating: Math.max(rawDailyMin, rawDailyMax),
+      lockMinRating: Math.min(rawLockMin, rawLockMax),
+      lockMaxRating: Math.max(rawLockMin, rawLockMax),
       maxMinutes: clampNum(partial.maxMinutes, DEFAULT_CONFIG.maxMinutes, 0.25, 180),
       idleSeconds: clampNum(partial.idleSeconds, DEFAULT_CONFIG.idleSeconds, 5, 600),
       cooldownDelaySeconds: clampNum(
@@ -798,6 +3034,14 @@
     state.daily = dailyRoll.daily;
     if (dailyRoll.rolledOver || state.dateKey !== todayKey) {
       state.dateKey = todayKey;
+      state.heat = 0;
+      state.continuousScrollSeconds = 0;
+      state.inactiveSeconds = 0;
+      state.wasOnFeed = false;
+      state.pendingVisitActiveSec = 0;
+      state.pendingVisitScrollPx = 0;
+      state.pendingVisitCommitted = false;
+      state.recentVisitTimestamps = [];
       state.locksCompletedToday = 0;
       state.emergencyPausesToday = 0;
       events.push("daily_rollover");
@@ -844,6 +3088,8 @@
 
     if (isActivelyDoomscrolling) {
       const telemetry = sample.telemetry || null;
+      // Cap active tick duration so waking from laptop sleep never causes a giant heat spike
+      const activeDeltaSec = Math.min(deltaSec, 5);
 
       // Entering a social feed after being away >= recheckAwayThresholdMs starts a pending dwell-gated visit
       if (!state.wasOnFeed) {
@@ -872,7 +3118,7 @@
 
       // Only count re-check dwell when actually scrolling the feed or watching Reels (never when chatting/reading still at 0.35x)
       if (!state.pendingVisitCommitted && profile.advancesMomentum) {
-        state.pendingVisitActiveSec += deltaSec;
+        state.pendingVisitActiveSec += activeDeltaSec;
         state.pendingVisitScrollPx += Math.max(0, Number(telemetry?.scrollDeltaPx || 0));
 
         if (
@@ -892,11 +3138,11 @@
       }
 
       if (profile.advancesMomentum) {
-        state.continuousScrollSeconds += deltaSec;
+        state.continuousScrollSeconds += activeDeltaSec;
       }
 
       state.inactiveSeconds = 0;
-      const gain = baseRatePerSec * profile.multiplier * deltaSec;
+      const gain = baseRatePerSec * profile.multiplier * activeDeltaSec;
       state.heat = Math.min(100, state.heat + gain);
 
       if (state.heat >= 100) {
@@ -934,9 +3180,14 @@
 
     if (state.inactiveSeconds >= config.cooldownDelaySeconds) {
       // Genuine break resets session trance momentum and cools heat down
+      // Only apply cooldown to elapsed seconds past cooldownDelaySeconds (accurate across large sleep deltaSec)
+      const cooldownSec = Math.min(
+        deltaSec,
+        state.inactiveSeconds - config.cooldownDelaySeconds
+      );
       state.continuousScrollSeconds = 0;
-      if (state.heat > 0) {
-        const drain = baseRatePerSec * config.cooldownRateFactor * deltaSec;
+      if (state.heat > 0 && cooldownSec > 0) {
+        const drain = baseRatePerSec * config.cooldownRateFactor * cooldownSec;
         state.heat = Math.max(0, state.heat - drain);
       }
     }
@@ -1023,6 +3274,7 @@
    */
 
   const XHTML_NS = "http://www.w3.org/1999/xhtml";
+  const MATHML_NS = "http://www.w3.org/1998/Math/MathML";
   const OBS_TOPIC = "forcecode:state-changed";
   const PREF_BRANCH = "forcecode.";
   const TELEMETRY_FRAME_SCRIPT = "chrome://sine/content/forcecode/telemetry-frame.js";
@@ -1054,14 +3306,22 @@
     const injectedFrameLoaders = new WeakSet();
     const browserTelemetry = new WeakMap();
     let stateLoaded = false;
+    let isTicking = false;
+    let lastTickAtMs = 0;
     let isAssigningProblem = false;
+    let cfAssignBackoffMs = 0;
+    let cfAssignNextRetryAtMs = 0;
     let isVerifying = false;
+    let isLaunchingVscode = false;
+    let vscodeLaunchController = null;
+    let vscodeAbortReason = null;
     let lastVerifyAtMs = 0;
     let lastDiskSaveAtMs = 0;
     let lastSavedHeat = 0;
     let modalOpen = false;
     let lastOverlaySignature = "";
     let statusFeedback = { text: "", tone: "" };
+    const statementCache = new Map();
 
     // Emergency Pause local UI state (per-window)
     let emergencyOpen = false;
@@ -1184,6 +3444,10 @@
         allowlist: parseAllowlist(getPrefStr("forcecode.lock.allowlist", "")),
         guardSettings: getPrefBool("forcecode.lock.guardSettings", false),
         debugEnabled: getPrefBool("forcecode.debug.enabled", false),
+        vscodeFolder: getPrefStr("forcecode.vscode.folder", "").trim(),
+        vscodeUseCph: getPrefBool("forcecode.vscode.useCph", true),
+        vscodeCphPort: getPrefStr("forcecode.vscode.cphPort", String(CPH_DEFAULT_PORT)).trim(),
+        vscodeTemplatePath: getPrefStr("forcecode.vscode.templatePath", "").trim(),
       });
     }
 
@@ -1236,7 +3500,7 @@
 
     async function saveStateToDisk(broadcast = true) {
       try {
-        await IOUtils.writeJSON(statePath, state, { tmpPath: `${statePath}.tmp` });
+        await IOUtils.writeJSON(statePath, state, { tmpPath: `${statePath}.${winId}.tmp` });
         lastDiskSaveAtMs = Date.now();
         lastSavedHeat = state.heat;
         if (broadcast) {
@@ -1245,6 +3509,26 @@
       } catch (err) {
         console.error("[Forcecode] Failed writing state:", err);
       }
+    }
+
+    async function persistCfCacheToDisk() {
+      if (!cfCache) return;
+      try {
+        await IOUtils.writeJSON(cachePath, cfCache, { tmpPath: `${cachePath}.${winId}.tmp` });
+      } catch (err) {
+        console.warn("[Forcecode] Cache write failed:", err);
+      }
+    }
+
+    function isPrimaryWindow() {
+      const isFocusedWindow = Services.focus.activeWindow === window;
+      const isMostRecent = Services.wm.getMostRecentWindow("navigator:browser") === window;
+      return isFocusedWindow || (!Services.focus.activeWindow && isMostRecent);
+    }
+
+    function resetCfAssignBackoff() {
+      cfAssignBackoffMs = 0;
+      cfAssignNextRetryAtMs = 0;
     }
 
     async function loadOrFetchCfCache(forceRefresh = false) {
@@ -1284,20 +3568,19 @@
         solvedKeys: Array.from(solvedSet),
       };
 
-      try {
-        await IOUtils.writeJSON(cachePath, cfCache, { tmpPath: `${cachePath}.tmp` });
-      } catch (err) {
-        console.warn("[Forcecode] Cache write failed:", err);
-      }
+      await persistCfCacheToDisk();
       return cfCache;
     }
 
-    async function ensureRequiredProblemsAssigned() {
+    async function ensureRequiredProblemsAssigned({ force = false } = {}) {
       if (!config.handle || isAssigningProblem) return;
 
       const needsDaily = config.dailyEnabled && !state.daily.problem;
       const needsLock = state.lock.active && !state.lock.problem;
       if (!needsDaily && !needsLock) return;
+
+      if (!force && !isPrimaryWindow()) return;
+      if (!force && Date.now() < cfAssignNextRetryAtMs) return;
 
       isAssigningProblem = true;
       debugLog("Assigning required CF problem(s)", { needsDaily, needsLock, handle: config.handle });
@@ -1353,32 +3636,42 @@
           }
         }
 
+        resetCfAssignBackoff();
         if (changed) {
           statusFeedback = { text: "", tone: "" };
           await saveStateToDisk(true);
           renderAll(true);
         }
       } catch (err) {
-        debugLog("CF problem assignment failed", { error: err.message }, "error");
+        cfAssignBackoffMs = cfAssignBackoffMs ? Math.min(60_000, cfAssignBackoffMs * 2) : 5_000;
+        cfAssignNextRetryAtMs = Date.now() + cfAssignBackoffMs;
+        debugLog(
+          "CF problem assignment failed",
+          { error: err.message, nextRetrySec: Math.round(cfAssignBackoffMs / 1000) },
+          "error"
+        );
         statusFeedback = {
-          text: `Codeforces fetch failed: ${err.message}. Click Retry.`,
+          text: `Codeforces fetch failed: ${err.message}. Retrying in ${Math.round(
+            cfAssignBackoffMs / 1000
+          )}s (or click Retry).`,
           tone: "error",
         };
-        renderAll(true);
+        renderAll(false);
       } finally {
         isAssigningProblem = false;
       }
     }
 
-    function openProblemTab(problem) {
-      const url = problemUrl(problem);
+    function openUrlInTab(url, { reusePrefix = false } = {}) {
+      if (!url) return;
       try {
-        // Reuse existing tab if already open to this exact problem
-        for (const tab of gBrowser.tabs) {
-          const spec = tab.linkedBrowser?.currentURI?.spec || "";
-          if (spec.startsWith(url)) {
-            gBrowser.selectedTab = tab;
-            return;
+        if (reusePrefix && gBrowser?.tabs) {
+          for (const tab of gBrowser.tabs) {
+            const spec = tab.linkedBrowser?.currentURI?.spec || "";
+            if (spec.startsWith(url)) {
+              gBrowser.selectedTab = tab;
+              return;
+            }
           }
         }
         if (typeof gBrowser.addTrustedTab === "function") {
@@ -1389,7 +3682,242 @@
           });
         }
       } catch (err) {
-        debugLog("Could not open problem tab", { error: err.message }, "error");
+        debugLog("Could not open tab", { url, error: err.message }, "error");
+      }
+    }
+
+    function openProblemTab(problem) {
+      openUrlInTab(problemUrl(problem), { reusePrefix: true });
+    }
+
+    function openSubmitTab(problem) {
+      if (!problem || problem.contestId == null || !problem.index) return;
+      const submitUrl = `https://codeforces.com/contest/${problem.contestId}/submit?problemIndex=${encodeURIComponent(
+        String(problem.index).trim().toUpperCase()
+      )}`;
+      openUrlInTab(submitUrl, { reusePrefix: false });
+    }
+
+    function launchExternalUri(uriStr) {
+      if (!uriStr) return false;
+      const _Cc = globalThis.Cc ?? Components.classes;
+      const _Ci = globalThis.Ci ?? Components.interfaces;
+      const eps = _Cc["@mozilla.org/uriloader/external-protocol-service;1"].getService(
+        _Ci.nsIExternalProtocolService
+      );
+      eps.loadURI(Services.io.newURI(uriStr), null);
+      return true;
+    }
+
+    function ensureProblemStatementLoaded(problem, { force = false } = {}) {
+      const key = problemKey(problem);
+      if (!key) return null;
+
+      const existing = statementCache.get(key);
+      if (!force && existing) {
+        return existing;
+      }
+
+      const promise = fetchProblemStatement(problem, fetch)
+        .then((res) => {
+          if (res.ok) {
+            statementCache.set(key, { status: "ready", statement: res.statement });
+            debugLog("Loaded CF statement", {
+              key,
+              samples: res.statement.samples.length,
+              sections: res.statement.sections.length,
+            });
+          } else {
+            statementCache.set(key, {
+              status: "error",
+              cloudflare: Boolean(res.cloudflare),
+              rateLimited: Boolean(res.rateLimited),
+              error: res.error || "Could not load problem statement.",
+            });
+            debugLog("CF statement load failed", { key, cloudflare: res.cloudflare, error: res.error }, "error");
+          }
+          renderAll(false);
+          return statementCache.get(key);
+        })
+        .catch((err) => {
+          statementCache.set(key, {
+            status: "error",
+            cloudflare: false,
+            rateLimited: false,
+            error: err?.message || "Failed to load problem statement.",
+          });
+          renderAll(false);
+          return statementCache.get(key);
+        });
+
+      const entry = { status: "loading", promise };
+      statementCache.set(key, entry);
+      if (force) {
+        renderAll(false);
+      }
+      return entry;
+    }
+
+    function renderSafeAstNode(node) {
+      if (!node || typeof node !== "object") return null;
+      if (node.tag === "#text") {
+        return document.createTextNode(String(node.text ?? ""));
+      }
+      const ns = node.ns === "mathml" ? MATHML_NS : XHTML_NS;
+      const dom = document.createElementNS(ns, node.tag);
+      if (node.attrs && typeof node.attrs === "object") {
+        for (const [attrName, attrVal] of Object.entries(node.attrs)) {
+          const lower = attrName.toLowerCase();
+          if (lower.startsWith("on") || lower === "style") continue;
+          dom.setAttribute(attrName, String(attrVal));
+        }
+      }
+      if (ns === XHTML_NS && node.tag === "a" && node.attrs?.href) {
+        const href = String(node.attrs.href);
+        dom.addEventListener("click", (ev) => {
+          ev.preventDefault();
+          openUrlInTab(href, { reusePrefix: false });
+        });
+      }
+      if (Array.isArray(node.children)) {
+        for (const child of node.children) {
+          const childDom = renderSafeAstNode(child);
+          if (childDom) dom.appendChild(childDom);
+        }
+      }
+      return dom;
+    }
+
+    function abortVscodeLaunch(reason = "cancel") {
+      if (!vscodeLaunchController) return;
+      vscodeAbortReason = reason;
+      try {
+        vscodeLaunchController.abort();
+      } catch {}
+    }
+
+    function setStatusAndPatch(text, tone = "") {
+      statusFeedback = { text, tone };
+      renderAll(false);
+      if (modalOpen) {
+        renderModal();
+      }
+    }
+
+    async function handleOpenInVscode(problem) {
+      if (!problem || isLaunchingVscode) return;
+
+      if (!config.vscodeFolder) {
+        setStatusAndPatch(
+          "Set your VS Code folder in Sine → Forcecode preferences (VS Code & CPH Integration).",
+          "error"
+        );
+        return;
+      }
+
+      const folderUri = buildVscodeFileUri(config.vscodeFolder);
+      if (!folderUri) {
+        setStatusAndPatch(
+          "Invalid VS Code folder path. Use a local Windows path (e.g. D:\\Coding\\codeforces).",
+          "error"
+        );
+        return;
+      }
+
+      isLaunchingVscode = true;
+      vscodeLaunchController = new AbortController();
+      vscodeAbortReason = null;
+      setStatusAndPatch("Opening VS Code…", "");
+
+      try {
+        launchExternalUri(folderUri);
+
+        const key = problemKey(problem);
+        let stmtEntry = key ? statementCache.get(key) : null;
+        if (!stmtEntry || stmtEntry.status === "error") {
+          stmtEntry = ensureProblemStatementLoaded(problem, { force: true });
+        }
+        if (stmtEntry?.status === "loading" && stmtEntry.promise) {
+          stmtEntry = await stmtEntry.promise;
+        }
+        if (vscodeLaunchController.signal.aborted && vscodeAbortReason === "cancel") {
+          return;
+        }
+
+        const parsedStatement = stmtEntry?.status === "ready" ? stmtEntry.statement : null;
+        const payload = buildCphPayload(parsedStatement, problem);
+
+        if (config.vscodeUseCph) {
+          setStatusAndPatch("Waiting for VS Code + CPH… (0s)", "");
+          const cphRes = await postToCphWithRetry(payload, {
+            port: config.vscodeCphPort,
+            fetchFn: fetch,
+            signal: vscodeLaunchController.signal,
+            onProgress: ({ elapsedMs }) => {
+              if (vscodeLaunchController?.signal.aborted) return;
+              const sec = Math.max(1, Math.round(elapsedMs / 1000));
+              setStatusAndPatch(`Waiting for VS Code + CPH… (${sec}s)`, "");
+            },
+          });
+          if (cphRes.ok) {
+            debugLog("Sent problem to CPH", { key, attempts: cphRes.attempts }, "event");
+            setStatusAndPatch("Sent to CPH!", "success");
+            return;
+          }
+          if (cphRes.aborted && vscodeAbortReason === "cancel") {
+            debugLog("VS Code/CPH wait cancelled", { key, attempts: cphRes.attempts });
+            return;
+          }
+          if (cphRes.aborted && vscodeAbortReason === "fallback") {
+            debugLog("User triggered immediate .cpp fallback", { key, attempts: cphRes.attempts });
+            setStatusAndPatch("Creating local .cpp file…", "");
+          } else {
+            debugLog("CPH unreachable, falling back to local .cpp", {
+              key,
+              error: cphRes.error,
+              attempts: cphRes.attempts,
+            });
+            setStatusAndPatch("CPH did not respond — creating local .cpp file…", "");
+          }
+        }
+
+        const filename = sanitizeProblemFilename(problem);
+        const filePath = PathUtils.join(config.vscodeFolder, filename);
+        if (!(await IOUtils.exists(filePath))) {
+          let templateContent = "";
+          if (config.vscodeTemplatePath) {
+            try {
+              if (await IOUtils.exists(config.vscodeTemplatePath)) {
+                templateContent = await IOUtils.readUTF8(config.vscodeTemplatePath);
+              }
+            } catch (tplErr) {
+              debugLog("Template read failed, using default C++20 starter", {
+                path: config.vscodeTemplatePath,
+                error: tplErr.message,
+              });
+            }
+          }
+          const cppContent = buildFallbackCppContent(problem, templateContent);
+          await IOUtils.writeUTF8(filePath, cppContent, { tmpPath: `${filePath}.${winId}.tmp` });
+        }
+
+        const fileUri = buildVscodeFileUri(filePath);
+        if (fileUri) {
+          launchExternalUri(fileUri);
+        }
+        debugLog("Opened fallback .cpp in VS Code", { filePath }, "event");
+        setStatusAndPatch(`Opened ${filename} in VS Code.`, "success");
+      } catch (err) {
+        debugLog("Open in VS Code failed", { error: err.message }, "error");
+        setStatusAndPatch(`VS Code launch failed: ${err.message}`, "error");
+      } finally {
+        vscodeLaunchController = null;
+        vscodeAbortReason = null;
+        isLaunchingVscode = false;
+        renderAll(false);
+        if (modalOpen) {
+          renderModal();
+        }
       }
     }
 
@@ -1403,8 +3931,10 @@
 
       isVerifying = true;
       statusFeedback = { text: "Checking Codeforces submissions...", tone: "" };
-      renderAll(true);
+      renderAll(false);
+      if (modalOpen) renderModal();
 
+      let unlocked = false;
       try {
         const result = await verifySubmission(
           config.handle,
@@ -1419,9 +3949,12 @@
         }
 
         if (result.ok) {
+          unlocked = true;
+          abortVscodeLaunch("cancel");
           const solvedKey = problemKey(targetProblem);
           if (cfCache && solvedKey && !cfCache.solvedKeys.includes(solvedKey)) {
             cfCache.solvedKeys.push(solvedKey);
+            await persistCfCacheToDisk();
           }
 
           if (isLock) {
@@ -1448,7 +3981,8 @@
         statusFeedback = { text: `Verification failed: ${err.message}`, tone: "error" };
       } finally {
         isVerifying = false;
-        renderAll(true);
+        renderAll(unlocked);
+        if (modalOpen) renderModal();
       }
     }
 
@@ -1457,6 +3991,7 @@
       const entry = isLock ? state.lock : state.daily;
       if (!canReroll(entry)) return;
 
+      abortVscodeLaunch("cancel");
       statusFeedback = { text: "Picking a replacement problem...", tone: "" };
       renderAll(true);
 
@@ -1851,6 +4386,162 @@
       renderAll(true);
     }
 
+    function updateOverlayControlsInPlace(entry) {
+      if (!overlayEl) return;
+
+      const statusNode = overlayEl.querySelector("#fc-overlay-status-line");
+      if (statusNode) {
+        statusNode.textContent = statusFeedback.text || "";
+        if (statusFeedback.tone) {
+          statusNode.dataset.tone = statusFeedback.tone;
+        } else {
+          delete statusNode.dataset.tone;
+        }
+      }
+
+      const vscodeBtn = overlayEl.querySelector("#fc-overlay-vscode-btn");
+      if (vscodeBtn) {
+        vscodeBtn.disabled = isLaunchingVscode;
+        vscodeBtn.textContent = isLaunchingVscode ? "Opening VS Code…" : "Open in VS Code";
+      }
+
+      const cppNowBtn = overlayEl.querySelector("#fc-overlay-cpp-now-btn");
+      if (cppNowBtn) {
+        cppNowBtn.style.display = isLaunchingVscode && config.vscodeUseCph ? "" : "none";
+      }
+
+      const verifyBtn = overlayEl.querySelector("#fc-overlay-verify-btn");
+      if (verifyBtn) {
+        verifyBtn.disabled = isVerifying;
+        verifyBtn.textContent = isVerifying ? "Checking…" : "Check submission";
+      }
+
+      const rerollBtn = overlayEl.querySelector("#fc-overlay-reroll-btn");
+      if (rerollBtn && entry) {
+        rerollBtn.disabled = !canReroll(entry) || isVerifying;
+        rerollBtn.textContent = canReroll(entry) ? "Reroll (1)" : "Reroll used";
+      }
+    }
+
+    function buildStatementPane(problem) {
+      const pane = el("div", "fc-statement-pane");
+      const entry = ensureProblemStatementLoaded(problem);
+
+      if (!entry || entry.status === "loading") {
+        pane.appendChild(el("div", "fc-statement-loading", "Loading problem statement from Codeforces…"));
+        return pane;
+      }
+
+      if (entry.status === "error") {
+        const notice = el("div", "fc-statement-notice");
+        notice.appendChild(
+          el(
+            "div",
+            "fc-statement-notice-title",
+            entry.cloudflare
+              ? "Codeforces browser verification required"
+              : "Could not load problem statement inline"
+          )
+        );
+        notice.appendChild(
+          el(
+            "div",
+            "",
+            entry.cloudflare
+              ? "Open the problem on Codeforces once to pass the Cloudflare check, then click Retry."
+              : entry.error || "Network error while loading the statement."
+          )
+        );
+        const noticeActions = el("div", "fc-actions");
+        const retryStmtBtn = el("button", "fc-btn fc-btn-sm", "Retry");
+        retryStmtBtn.addEventListener("click", () => {
+          ensureProblemStatementLoaded(problem, { force: true });
+        });
+        noticeActions.appendChild(retryStmtBtn);
+
+        const openCfBtn = el("button", "fc-btn fc-btn-ghost fc-btn-sm", "Open on Codeforces");
+        openCfBtn.addEventListener("click", () => openProblemTab(problem));
+        noticeActions.appendChild(openCfBtn);
+
+        notice.appendChild(noticeActions);
+        pane.appendChild(notice);
+        return pane;
+      }
+
+      const stmt = entry.statement;
+
+      // Compact metadata rail
+      const meta = el("div", "fc-stmt-meta");
+      const tlSec = stmt.timeLimitMs / 1000;
+      const tlStr = Number.isInteger(tlSec) ? `${tlSec}s` : `${tlSec.toFixed(1)}s`;
+      meta.appendChild(el("span", "", `Time: ${tlStr}`));
+      meta.appendChild(el("span", "", `Memory: ${stmt.memoryLimitMb} MB`));
+      const inLabel = stmt.input?.type === "file" ? stmt.input.fileName : "stdin";
+      const outLabel = stmt.output?.type === "file" ? stmt.output.fileName : "stdout";
+      meta.appendChild(el("span", "", `I/O: ${inLabel} / ${outLabel}`));
+      if (stmt.interactive) {
+        meta.appendChild(el("span", "fc-stmt-badge", "Interactive"));
+      }
+      pane.appendChild(meta);
+
+      // Statement sections
+      for (const section of stmt.sections || []) {
+        const secWrap = el("div", "fc-stmt-section");
+        if (section.kind) secWrap.dataset.kind = section.kind;
+        if (section.title) {
+          secWrap.appendChild(el("h2", "fc-stmt-section-title", section.title));
+        }
+        for (const astNode of section.nodes || []) {
+          const domNode = renderSafeAstNode(astNode);
+          if (domNode) secWrap.appendChild(domNode);
+        }
+        pane.appendChild(secWrap);
+      }
+
+      // Sample test cases with Copy buttons
+      if (Array.isArray(stmt.samples) && stmt.samples.length > 0) {
+        const samplesWrap = el("div", "fc-samples-wrap");
+        samplesWrap.appendChild(el("h2", "fc-stmt-section-title", "Examples"));
+
+        stmt.samples.forEach((sample, idx) => {
+          const card = el("div", "fc-sample-card");
+          const grid = el("div", "fc-sample-grid");
+          const suffix = stmt.samples.length > 1 ? ` #${idx + 1}` : "";
+
+          const buildSampleCol = (label, text) => {
+            const col = el("div", "fc-sample-col");
+            const head = el("div", "fc-sample-head");
+            head.appendChild(el("span", "", `${label}${suffix}`));
+            const copyBtn = el("button", "fc-btn-copy", "Copy");
+            copyBtn.addEventListener("click", async () => {
+              try {
+                await navigator.clipboard.writeText(text);
+                copyBtn.textContent = "Copied";
+                window.setTimeout(() => {
+                  copyBtn.textContent = "Copy";
+                }, 1500);
+              } catch (err) {
+                debugLog("Clipboard copy failed", { error: err?.message }, "error");
+              }
+            });
+            head.appendChild(copyBtn);
+            col.appendChild(head);
+            col.appendChild(el("pre", "fc-sample-pre", text));
+            return col;
+          };
+
+          grid.appendChild(buildSampleCol("Input", sample.input || ""));
+          grid.appendChild(buildSampleCol("Output", sample.output || ""));
+          card.appendChild(grid);
+          samplesWrap.appendChild(card);
+        });
+
+        pane.appendChild(samplesWrap);
+      }
+
+      return pane;
+    }
+
     function renderOverlay(mode, blocked, forceRebuild = false) {
       if (!overlayEl) return;
 
@@ -1864,21 +4555,22 @@
       const targetKind = isLock ? "lock" : "daily";
       const entry = isLock ? state.lock : state.daily;
       const problem = entry?.problem || null;
+      const pKey = problemKey(problem);
+      const stmtEntry = problem ? ensureProblemStatementLoaded(problem) : null;
       const signature = [
         mode,
-        problemKey(problem),
+        pKey,
         entry?.rerollsUsed || 0,
-        isVerifying ? "1" : "0",
+        stmtEntry?.status || "idle",
         emergencyOpen ? "1" : "0",
         isDebugActive() ? "1" : "0",
         debugMockIdleMs ?? "",
-        statusFeedback.text,
-        statusFeedback.tone,
       ].join("|");
 
       overlayEl.dataset.visible = "true";
       if (!forceRebuild && signature === lastOverlaySignature) {
         updateEmergencyCountdownInPlace(Date.now());
+        updateOverlayControlsInPlace(entry);
         return;
       }
       lastOverlaySignature = signature;
@@ -1923,7 +4615,7 @@
 
       const eyebrow = el("div", "fc-eyebrow");
       if (problem) {
-        eyebrow.appendChild(el("span", "", `Codeforces ${problemKey(problem)}`));
+        eyebrow.appendChild(el("span", "", `Codeforces ${pKey}`));
         if (problem.rating) {
           eyebrow.appendChild(el("span", "", "·"));
           eyebrow.appendChild(el("span", "fc-rating-text", String(problem.rating)));
@@ -1964,30 +4656,55 @@
       // Native Zen action bar
       const actions = el("div", "fc-actions");
       if (problem) {
-        const openBtn = el("button", "fc-btn fc-btn-primary", "Open on Codeforces");
-        openBtn.addEventListener("click", () => openProblemTab(problem));
-        actions.appendChild(openBtn);
+        const vscodeBtn = el(
+          "button",
+          "fc-btn fc-btn-primary",
+          isLaunchingVscode ? "Opening VS Code…" : "Open in VS Code"
+        );
+        vscodeBtn.id = "fc-overlay-vscode-btn";
+        vscodeBtn.disabled = isLaunchingVscode;
+        vscodeBtn.addEventListener("click", () => handleOpenInVscode(problem));
+        actions.appendChild(vscodeBtn);
+
+        const cppNowBtn = el("button", "fc-btn fc-btn-ghost", "Open .cpp now");
+        cppNowBtn.id = "fc-overlay-cpp-now-btn";
+        cppNowBtn.style.display = isLaunchingVscode && config.vscodeUseCph ? "" : "none";
+        cppNowBtn.addEventListener("click", () => abortVscodeLaunch("fallback"));
+        actions.appendChild(cppNowBtn);
+
+        const submitBtn = el("button", "fc-btn", "Submit");
+        submitBtn.addEventListener("click", () => openSubmitTab(problem));
+        actions.appendChild(submitBtn);
 
         const verifyBtn = el(
           "button",
           "fc-btn",
           isVerifying ? "Checking…" : "Check submission"
         );
+        verifyBtn.id = "fc-overlay-verify-btn";
         verifyBtn.disabled = isVerifying;
         verifyBtn.addEventListener("click", () => handleVerify(targetKind));
         actions.appendChild(verifyBtn);
+
+        const openBtn = el("button", "fc-btn fc-btn-ghost", "Open on CF");
+        openBtn.addEventListener("click", () => openProblemTab(problem));
+        actions.appendChild(openBtn);
 
         const rerollBtn = el(
           "button",
           "fc-btn fc-btn-ghost",
           canReroll(entry) ? "Reroll (1)" : "Reroll used"
         );
+        rerollBtn.id = "fc-overlay-reroll-btn";
         rerollBtn.disabled = !canReroll(entry) || isVerifying;
         rerollBtn.addEventListener("click", () => handleReroll(targetKind));
         actions.appendChild(rerollBtn);
       } else {
         const retryBtn = el("button", "fc-btn fc-btn-primary", "Retry fetch");
-        retryBtn.addEventListener("click", () => ensureRequiredProblemsAssigned());
+        retryBtn.addEventListener("click", () => {
+          resetCfAssignBackoff();
+          ensureRequiredProblemsAssigned({ force: true });
+        });
         actions.appendChild(retryBtn);
       }
 
@@ -2007,11 +4724,11 @@
       }
       main.appendChild(actions);
 
-      if (statusFeedback.text) {
-        const msg = el("div", "fc-status-line", statusFeedback.text);
-        if (statusFeedback.tone) msg.dataset.tone = statusFeedback.tone;
-        main.appendChild(msg);
-      }
+      // Persistent status line patched in-place so scroll position is preserved
+      const statusLine = el("div", "fc-status-line", statusFeedback.text || "");
+      statusLine.id = "fc-overlay-status-line";
+      if (statusFeedback.tone) statusLine.dataset.tone = statusFeedback.tone;
+      main.appendChild(statusLine);
 
       // Hairline-separated Emergency Pause drawer (Hard Focus only)
       if (mode === "hard_focus_lock" && emergencyOpen) {
@@ -2056,7 +4773,7 @@
             renderAll(true);
           } else {
             statusFeedback = { text: res.reason, tone: "error" };
-            renderOverlay(mode, true, true);
+            updateOverlayControlsInPlace(entry);
           }
         });
         emActions.appendChild(confirmBtn);
@@ -2072,6 +4789,11 @@
         }
         emBox.appendChild(emActions);
         main.appendChild(emBox);
+      }
+
+      // In-Overlay Problem Statement Reader
+      if (problem) {
+        main.appendChild(buildStatementPane(problem));
       }
 
       overlayEl.appendChild(main);
@@ -2132,15 +4854,7 @@
         openPrefsBtn.addEventListener("click", () => {
           modalOpen = false;
           renderModal();
-          try {
-            if (typeof gBrowser.addTrustedTab === "function") {
-              gBrowser.selectedTab = gBrowser.addTrustedTab("about:preferences");
-            } else {
-              gBrowser.selectedTab = gBrowser.addTab("about:preferences", {
-                triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal(),
-              });
-            }
-          } catch {}
+          openUrlInTab("about:preferences", { reusePrefix: true });
         });
         actions.appendChild(openPrefsBtn);
         popoverEl.appendChild(actions);
@@ -2202,7 +4916,22 @@
 
         const dailyActions = el("div", "fc-actions");
         if (state.daily.problem) {
-          const openDaily = el("button", "fc-btn fc-btn-primary fc-btn-sm", "Open");
+          const vscodeDaily = el(
+            "button",
+            "fc-btn fc-btn-primary fc-btn-sm",
+            isLaunchingVscode ? "Opening…" : "VS Code"
+          );
+          vscodeDaily.disabled = isLaunchingVscode;
+          vscodeDaily.addEventListener("click", () => handleOpenInVscode(state.daily.problem));
+          dailyActions.appendChild(vscodeDaily);
+
+          if (isLaunchingVscode && config.vscodeUseCph) {
+            const cppNowDaily = el("button", "fc-btn fc-btn-ghost fc-btn-sm", "Open .cpp now");
+            cppNowDaily.addEventListener("click", () => abortVscodeLaunch("fallback"));
+            dailyActions.appendChild(cppNowDaily);
+          }
+
+          const openDaily = el("button", "fc-btn fc-btn-sm", "Open CF");
           openDaily.addEventListener("click", () => {
             modalOpen = false;
             renderModal();
@@ -2254,7 +4983,7 @@
       }
     }
 
-    function renderDebugDock(mode, urlMatch, blocked) {
+    function renderDebugDock(mode, urlMatch) {
       if (!debugDockEl) return;
       const active = isDebugActive();
       debugDockEl.dataset.visible = String(active);
@@ -2324,12 +5053,12 @@
 
       renderToolbarAndHud(mode, urlMatch, nowMs);
       renderOverlay(mode, blocked, forceOverlay);
-      renderDebugDock(mode, urlMatch, blocked);
+      renderDebugDock(mode, urlMatch);
       if (modalOpen) {
         if (forceOverlay) {
           renderModal();
         } else {
-          updateModalMetricsInPlace(mode);
+          updateModalMetricsInPlace();
         }
       }
     }
@@ -2397,80 +5126,90 @@
     };
 
     async function onTick() {
-      if (!stateLoaded) return;
+      if (!stateLoaded || isTicking) return;
+      isTicking = true;
 
-      const nowMs = Date.now();
-      const isFocusedWindow = Services.focus.activeWindow === window;
-      const isMostRecent = Services.wm.getMostRecentWindow("navigator:browser") === window;
+      try {
+        const nowMs = Date.now();
+        const isFocusedWindow = Services.focus.activeWindow === window;
+        const isPrimary = isPrimaryWindow();
 
-      // Only the focused window (or most recent window when Zen is unfocused) advances the heat/cooldown ticker
-      if (isFocusedWindow || (!Services.focus.activeWindow && isMostRecent)) {
-        const selectedBrowser = gBrowser?.selectedBrowser;
-        ensureTelemetryFrameInjected(selectedBrowser);
-        const telemetry = consumeTelemetryForBrowser(selectedBrowser, nowMs);
-        lastTelemetry = telemetry;
+        // Only the focused window (or most recent window when Zen is unfocused) advances the heat/cooldown ticker
+        if (isPrimary) {
+          const deltaSec =
+            lastTickAtMs > 0 ? Math.max(1, Math.round((nowMs - lastTickAtMs) / 1000)) : 1;
+          lastTickAtMs = nowMs;
 
-        const result = tickState(
-          state,
-          {
-            nowMs,
-            deltaSec: 1,
-            windowFocused: isFocusedWindow,
-            windowHidden: Boolean(document.hidden),
-            idleTimeMs: getIdleTimeMs(),
-            url: getCurrentTabUrl(),
-            telemetry,
-          },
-          config
-        );
+          const selectedBrowser = gBrowser?.selectedBrowser;
+          ensureTelemetryFrameInjected(selectedBrowser);
+          const telemetry = consumeTelemetryForBrowser(selectedBrowser, nowMs);
+          lastTelemetry = telemetry;
 
-        state = result.state;
-
-        if (result.events.length > 0) {
-          debugLog(
-            "Events",
+          const result = tickState(
+            state,
             {
-              events: result.events,
-              mode: result.mode,
-              behavior: result.behaviorProfile?.behavior,
-              heat: Number(state.heat.toFixed(1)),
+              nowMs,
+              deltaSec,
+              windowFocused: isFocusedWindow,
+              windowHidden: Boolean(document.hidden),
+              idleTimeMs: getIdleTimeMs(),
+              url: getCurrentTabUrl(),
+              telemetry,
             },
-            "event"
+            config
           );
-        } else {
-          const tickSig = `${result.mode}|${result.behaviorProfile?.behavior}|${Math.floor(state.heat / 5)}`;
-          if (tickSig !== lastLoggedTickSignature) {
-            lastLoggedTickSignature = tickSig;
-            debugLog("Tick state", {
-              mode: result.mode,
-              behavior: result.behaviorProfile?.behavior,
-              mult: result.behaviorProfile?.multiplier,
-              heat: Number(state.heat.toFixed(1)),
-              scroll15s: telemetry?.recentScrollPx15s ?? null,
-              reelSw: telemetry?.reelSwitches60s ?? null,
-              idleSec: Math.floor(getIdleTimeMs() / 1000),
-            });
+
+          state = result.state;
+
+          if (result.events.length > 0) {
+            debugLog(
+              "Events",
+              {
+                events: result.events,
+                mode: result.mode,
+                behavior: result.behaviorProfile?.behavior,
+                heat: Number(state.heat.toFixed(1)),
+              },
+              "event"
+            );
+          } else {
+            const tickSig = `${result.mode}|${result.behaviorProfile?.behavior}|${Math.floor(state.heat / 5)}`;
+            if (tickSig !== lastLoggedTickSignature) {
+              lastLoggedTickSignature = tickSig;
+              debugLog("Tick state", {
+                mode: result.mode,
+                behavior: result.behaviorProfile?.behavior,
+                mult: result.behaviorProfile?.multiplier,
+                heat: Number(state.heat.toFixed(1)),
+                scroll15s: telemetry?.recentScrollPx15s ?? null,
+                reelSw: telemetry?.reelSwitches60s ?? null,
+                idleSec: Math.floor(getIdleTimeMs() / 1000),
+              });
+            }
           }
-        }
 
-        const significantEvent =
-          result.events.includes("lock_triggered") ||
-          result.events.includes("daily_rollover") ||
-          result.events.includes("emergency_pause_expired");
+          const significantEvent =
+            result.events.includes("lock_triggered") ||
+            result.events.includes("daily_rollover") ||
+            result.events.includes("emergency_pause_expired");
 
-        if (significantEvent) {
-          await saveStateToDisk(true);
+          if (significantEvent) {
+            await saveStateToDisk(true);
+            await ensureRequiredProblemsAssigned();
+          } else if (
+            Math.abs(state.heat - lastSavedHeat) >= 1 &&
+            nowMs - lastDiskSaveAtMs >= 5000
+          ) {
+            await saveStateToDisk(false);
+          }
+
           await ensureRequiredProblemsAssigned();
-        } else if (
-          Math.abs(state.heat - lastSavedHeat) >= 1 &&
-          nowMs - lastDiskSaveAtMs >= 5000
-        ) {
-          await saveStateToDisk(false);
         }
-      }
 
-      await ensureRequiredProblemsAssigned();
-      renderAll(false);
+        renderAll(false);
+      } finally {
+        isTicking = false;
+      }
     }
 
     // Event listeners & observers
@@ -2488,9 +5227,17 @@
       async observe(_subject, topic, data) {
         if (topic !== OBS_TOPIC || data === winId) return;
         await loadStateFromDisk();
+        lastTickAtMs = Date.now();
         renderAll(true);
       },
     };
+
+    async function onWindowActivate() {
+      if (!stateLoaded) return;
+      await loadStateFromDisk();
+      lastTickAtMs = Date.now();
+      renderAll(false);
+    }
 
     function syncDebugGlobal() {
       if (isDebugActive()) {
@@ -2519,6 +5266,7 @@
     const prefObserver = {
       observe() {
         config = readPreferences();
+        resetCfAssignBackoff();
         syncDebugGlobal();
         debugLog("Preferences updated", config);
         ensureRequiredProblemsAssigned();
@@ -2537,6 +5285,7 @@
     let tickTimer = null;
 
     function cleanup() {
+      abortVscodeLaunch("cancel");
       if (tickTimer) {
         clearInterval(tickTimer);
         tickTimer = null;
@@ -2544,6 +5293,7 @@
       try {
         gBrowser?.removeTabsProgressListener(progressListener);
         gBrowser?.tabContainer?.removeEventListener("TabSelect", onTabSelect);
+        window.removeEventListener("activate", onWindowActivate);
       } catch {}
       try {
         Services.obs.removeObserver(stateObserver, OBS_TOPIC);
@@ -2587,6 +5337,7 @@
 
       gBrowser?.addTabsProgressListener(progressListener);
       gBrowser?.tabContainer?.addEventListener("TabSelect", onTabSelect);
+      window.addEventListener("activate", onWindowActivate);
       Services.obs.addObserver(stateObserver, OBS_TOPIC);
       Services.prefs.addObserver(PREF_BRANCH, prefObserver);
 
@@ -2596,6 +5347,7 @@
         window.addEventListener("unload", cleanup, { once: true });
       }
 
+      lastTickAtMs = Date.now();
       await ensureRequiredProblemsAssigned();
       renderAll(true);
 

@@ -28,6 +28,12 @@ Once today's Daily Problem is solved, social feeds unlock under a behavioral hea
 - **Same-Day Escalation**: Each repeat doomscroll lock on the same day bumps the rating range by **`+100`** (capped at `3500`).
 - **High-Friction Emergency Pause**: Need to handle something urgent? Open **Emergency Pause** on the lock screen, wait a **60-second countdown**, and type the confirmation phrase to unlock non-social sites for **15 minutes** (social feeds stay blocked, and Hard Focus Mode resumes with the same problem when the timer expires).
 
+### 4. In-Overlay Problem Reader & One-Click VS Code / CPH Launch
+- **In-Overlay Codeforces Reader**: Both the Daily Gate and Hard Focus Mode curtains fetch and render the full Codeforces problem statement directly inside the Zen overlay using native Firefox **MathML** (`texToMathml.mjs` + `problemParser.mjs`, zero `innerHTML`), complete with Time/Memory limits, formatted sections, dark-mode-safe diagrams, per-sample **Copy** buttons, and a direct **Submit** button. If Cloudflare challenges the request, Forcecode gracefully falls back with a **Retry** / **Open on Codeforces** prompt.
+- **One-Click "Open in VS Code" (CPH + `.cpp` Fallback)**: Configure your local workspace folder in **Sine → Forcecode → VS Code & CPH Integration**:
+  - Opens your workspace via `vscode://file/...` and POSTs the Competitive Companion JSON payload (problem metadata + parsed samples) to **CPH** on `http://127.0.0.1:27121/` with automatic retries while VS Code boots.
+  - If CPH is disabled or doesn't respond, Forcecode automatically creates `<folder>/<contestId><index>.cpp` (using your optional `.cpp` template or a C++20 starter) and opens the file directly in VS Code.
+
 ---
 
 ## Installing in Zen Browser (with Sine)
@@ -80,7 +86,7 @@ npm test
 
 ### Debug Tools (Quick Testing in Zen Browser)
 When built with `npm run build:debug` (or when **Enable Debug Tools** is checked in Sine → Forcecode preferences):
-- A floating **Forcecode Debug Panel opens automatically by default** in the bottom-left corner of the viewport (stays visible above lock overlays and works in Zen Compact Mode—no keyboard shortcuts needed, collapsible with `−`/`+`).
+- A floating **Forcecode Debug Panel opens automatically by default** in the bottom-right corner of the viewport (stays visible above lock overlays and works in Zen Compact Mode—no keyboard shortcuts needed, collapsible with `−`/`+`).
 - Includes live telemetry (`mode`, `heat%`, `OS idle`, `focus`, `url match`, `daily`, `lock`), a **built-in scrollable live log viewer** (`Clear Log`), and one-click controls: **`Set Handle (tourist)`**, **`+25% Heat`**, **`Trigger Lock`**, **`Mock Daily AC`**, **`Mock Lock AC`**, **`Sim Idle (40s)`**, **`Modal`**, and **`Reset State`**.
 - **Emergency Pause** uses a **3-second** countdown (instead of 60s) with an **`Auto-Fill Phrase`** button.
 - Run `npm run build` before normal daily use to strip the always-on debug flag.
