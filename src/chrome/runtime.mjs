@@ -479,10 +479,50 @@ function initForcecodeWindow() {
     if (!uriStr) return false;
     const _Cc = globalThis.Cc ?? Components.classes;
     const _Ci = globalThis.Ci ?? Components.interfaces;
-    const eps = _Cc["@mozilla.org/uriloader/external-protocol-service;1"].getService(
+    const uri = Services.io.newURI(uriStr);
+    const bc =
+      gBrowser?.selectedBrowser?.browsingContext ||
+      embeddedBrowserEl?.browsingContext ||
+      window.browsingContext ||
+      null;
+
+    debugLog("Launching external URI", { uri: uriStr, hasBrowsingContext: Boolean(bc) });
+
+    const extProto = _Cc["@mozilla.org/uriloader/external-protocol-service;1"].getService(
       _Ci.nsIExternalProtocolService
     );
-    eps.loadURI(Services.io.newURI(uriStr), null);
+
+    try {
+      extProto.loadURI(uri, bc);
+      debugLog("Launched external URI via nsIExternalProtocolService.loadURI", { uri: uriStr });
+      return true;
+    } catch (loadErr) {
+      debugLog("nsIExternalProtocolService.loadURI failed, trying handler fallback", {
+        uri: uriStr,
+        error: loadErr?.message || String(loadErr),
+      });
+    }
+
+    // Fallback: resolve protocol handler via nsIHandlerService / getProtocolHandlerInfo
+    const handlerInfo = extProto.getProtocolHandlerInfo(uri.scheme);
+    try {
+      const handlerSvc = _Cc["@mozilla.org/uriloader/handler-service;1"].getService(
+        _Ci.nsIHandlerService
+      );
+      handlerSvc.fillHandlerInfo(handlerInfo, "");
+    } catch {}
+
+    if (
+      handlerInfo.preferredAction !== _Ci.nsIHandlerInfo.useSystemDefault &&
+      handlerInfo.preferredAction !== _Ci.nsIHandlerInfo.useHelperApp
+    ) {
+      handlerInfo.preferredAction = _Ci.nsIHandlerInfo.useSystemDefault;
+    }
+    handlerInfo.launchWithURI(uri, bc);
+    debugLog("Launched external URI via protocolHandlerInfo.launchWithURI", {
+      uri: uriStr,
+      scheme: uri.scheme,
+    });
     return true;
   }
 
