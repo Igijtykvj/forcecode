@@ -83,13 +83,16 @@ function initForcecodeWindow() {
 
   // DOM references
   let toolbarBtn = null;
+  let toolbarLabel = null;
   let viewportLayer = null;
-  let warningBar = null;
-  let warningText = null;
-  let warningActionBtn = null;
-  let heatPill = null;
+  let heatEdge = null;
+  let heatEdgeFill = null;
+  let toastEl = null;
+  let toastText = null;
+  let toastActionBtn = null;
   let overlayEl = null;
-  let modalEl = null;
+  let popoverBackdropEl = null;
+  let popoverEl = null;
   let debugDockEl = null;
   let debugTelemetryEl = null;
   let debugLogEl = null;
@@ -509,46 +512,23 @@ function initForcecodeWindow() {
     }
   }
 
-  function buildProblemBox(problem, labelText) {
-    const box = el("div", "fc-problem-box");
-    const meta = el("div", "fc-problem-meta");
-    meta.appendChild(
-      el("span", "", problem ? `${labelText} • ${problemKey(problem)}` : labelText)
-    );
-    if (problem?.rating) {
-      meta.appendChild(el("span", "fc-rating-pill", `★ ${problem.rating}`));
-    }
-    box.appendChild(meta);
-
-    if (problem) {
-      box.appendChild(el("div", "fc-problem-name", problem.name));
-      if (Array.isArray(problem.tags) && problem.tags.length > 0) {
-        const tagsRow = el("div", "fc-tags");
-        for (const tag of problem.tags.slice(0, 5)) {
-          tagsRow.appendChild(el("span", "fc-tag", tag));
-        }
-        box.appendChild(tagsRow);
-      }
-    } else {
-      box.appendChild(el("div", "fc-subtitle", "Fetching an unsolved Codeforces problem..."));
-    }
-    return box;
-  }
-
   function mountChromeUI() {
     // Remove any orphaned elements from a previous hot-reload
     document.getElementById("forcecode-toolbar-btn")?.remove();
     document.getElementById("forcecode-viewport-layer")?.remove();
     document.getElementById("forcecode-debug-dock")?.remove();
 
-    // 1. Toolbar button inside Zen/Firefox navbar (gracefully degrades in Compact Mode)
+    // 1. Native-styled Zen toolbar button (dot + quiet label)
     const navTarget =
       document.getElementById("nav-bar-customization-target") ||
       document.getElementById("nav-bar");
     if (navTarget) {
-      toolbarBtn = el("button", "", "CF");
+      toolbarBtn = el("button", "toolbarbutton-1");
       toolbarBtn.id = "forcecode-toolbar-btn";
-      toolbarBtn.setAttribute("title", "Forcecode status & Daily Problem");
+      toolbarBtn.setAttribute("title", "Forcecode");
+      toolbarBtn.appendChild(el("span", "fc-tb-dot"));
+      toolbarLabel = el("span", "", "Forcecode");
+      toolbarBtn.appendChild(toolbarLabel);
       toolbarBtn.addEventListener("click", () => {
         modalOpen = !modalOpen;
         renderModal();
@@ -568,11 +548,20 @@ function initForcecodeWindow() {
       viewportLayer = el("div");
       viewportLayer.id = "forcecode-viewport-layer";
 
-      warningBar = el("div");
-      warningBar.id = "forcecode-warning-bar";
-      warningText = el("span", "", "");
-      warningActionBtn = el("button", "fc-btn", "Status");
-      warningActionBtn.addEventListener("click", () => {
+      // Ambient top heat hairline
+      heatEdge = el("div");
+      heatEdge.id = "forcecode-heat-edge";
+      heatEdgeFill = el("div");
+      heatEdgeFill.id = "forcecode-heat-edge-fill";
+      heatEdge.appendChild(heatEdgeFill);
+
+      // Quiet Zen-style floating toast (warm / warning / emergency pause)
+      toastEl = el("div");
+      toastEl.id = "forcecode-toast";
+      toastEl.appendChild(el("span", "fc-toast-dot"));
+      toastText = el("span", "", "");
+      toastActionBtn = el("button", "fc-toast-action", "Details");
+      toastActionBtn.addEventListener("click", () => {
         const mode = getEffectiveMode(state, config, Date.now());
         if (mode === "emergency_pause" && state.lock.problem) {
           openProblemTab(state.lock.problem);
@@ -581,34 +570,32 @@ function initForcecodeWindow() {
           renderModal();
         }
       });
-      warningBar.appendChild(warningText);
-      warningBar.appendChild(warningActionBtn);
+      toastEl.appendChild(toastText);
+      toastEl.appendChild(toastActionBtn);
 
-      heatPill = el("button", "", "Heat 0%");
-      heatPill.id = "forcecode-heat-pill";
-      heatPill.addEventListener("click", () => {
-        modalOpen = true;
-        renderModal();
-      });
-
+      // Full-canvas Zen Focus Curtain (no card box)
       overlayEl = el("div");
       overlayEl.id = "forcecode-overlay";
 
-      modalEl = el("div");
-      modalEl.id = "forcecode-modal";
-      modalEl.addEventListener("click", (ev) => {
-        if (ev.target === modalEl) {
+      // Zen-native anchored status popover
+      popoverBackdropEl = el("div");
+      popoverBackdropEl.id = "forcecode-popover-backdrop";
+      popoverBackdropEl.addEventListener("click", (ev) => {
+        if (ev.target === popoverBackdropEl) {
           modalOpen = false;
           renderModal();
         }
       });
+      popoverEl = el("div");
+      popoverEl.id = "forcecode-popover";
+      popoverBackdropEl.appendChild(popoverEl);
 
-      viewportLayer.appendChild(warningBar);
-      viewportLayer.appendChild(heatPill);
+      viewportLayer.appendChild(heatEdge);
+      viewportLayer.appendChild(toastEl);
       viewportLayer.appendChild(overlayEl);
-      viewportLayer.appendChild(modalEl);
+      viewportLayer.appendChild(popoverBackdropEl);
 
-      // Persistent open-by-default floating Debug Panel with live log
+      // Persistent open-by-default Zen-native Debug Inspector Dock
       debugDockEl = el("div");
       debugDockEl.id = "forcecode-debug-dock";
       debugDockEl.dataset.collapsed = String(debugDockCollapsed);
@@ -619,27 +606,27 @@ function initForcecodeWindow() {
           "span",
           "",
           typeof __FORCECODE_DEBUG_BUILD__ !== "undefined" && __FORCECODE_DEBUG_BUILD__
-            ? "FORCECODE DEBUG BUILD"
-            : "FORCECODE DEBUG"
+            ? "Forcecode · Debug"
+            : "Forcecode · Inspector"
         )
       );
 
       const barBtns = el("div", "fc-debug-actions");
-      const openModalBtn = el("button", "fc-btn fc-btn-debug", "Modal");
+      const openModalBtn = el("button", "fc-btn-debug", "Popover");
       openModalBtn.addEventListener("click", () => {
         modalOpen = !modalOpen;
         renderModal();
       });
       barBtns.appendChild(openModalBtn);
 
-      const clearLogBtn = el("button", "fc-btn fc-btn-debug", "Clear Log");
+      const clearLogBtn = el("button", "fc-btn-debug", "Clear");
       clearLogBtn.addEventListener("click", () => {
         debugLogs.length = 0;
         if (debugLogEl) debugLogEl.replaceChildren();
       });
       barBtns.appendChild(clearLogBtn);
 
-      debugCollapseBtn = el("button", "fc-btn fc-btn-debug", debugDockCollapsed ? "+" : "−");
+      debugCollapseBtn = el("button", "fc-btn-debug", debugDockCollapsed ? "+" : "−");
       debugCollapseBtn.addEventListener("click", () => {
         debugDockCollapsed = !debugDockCollapsed;
         debugDockEl.dataset.collapsed = String(debugDockCollapsed);
@@ -655,13 +642,13 @@ function initForcecodeWindow() {
 
       const actionRow = el("div", "fc-debug-actions");
       const addDockBtn = (label, onClick) => {
-        const b = el("button", "fc-btn fc-btn-debug", label);
+        const b = el("button", "fc-btn-debug", label);
         b.addEventListener("click", onClick);
         actionRow.appendChild(b);
         return b;
       };
 
-      debugHandleBtn = addDockBtn("Set Handle (tourist)", () => {
+      debugHandleBtn = addDockBtn("Handle: tourist", () => {
         try {
           Services.prefs.setStringPref("forcecode.cf.handle", "tourist");
         } catch {}
@@ -671,15 +658,15 @@ function initForcecodeWindow() {
         renderAll(true);
       });
       addDockBtn("+25% Heat", () => debugAddHeat(25));
-      addDockBtn("Trigger Lock", () => debugTriggerLock());
-      addDockBtn("Mock Daily AC", () => debugMockDailyAC());
-      addDockBtn("Mock Lock AC", () => debugMockLockAC());
-      debugIdleToggleBtn = addDockBtn("Sim Idle (40s)", () => {
+      addDockBtn("Lock", () => debugTriggerLock());
+      addDockBtn("Daily AC", () => debugMockDailyAC());
+      addDockBtn("Lock AC", () => debugMockLockAC());
+      debugIdleToggleBtn = addDockBtn("Sim Idle", () => {
         debugMockIdleMs = debugMockIdleMs != null ? null : 40_000;
         debugLog("Toggled mock idle", { debugMockIdleMs }, "event");
         renderAll(true);
       });
-      addDockBtn("Reset State", () => debugResetState());
+      addDockBtn("Reset", () => debugResetState());
       dockBody.appendChild(actionRow);
 
       debugLogEl = el("div", "fc-debug-log");
@@ -689,7 +676,6 @@ function initForcecodeWindow() {
       dockBody.appendChild(debugLogEl);
       debugDockEl.appendChild(dockBody);
 
-      // Mount Debug Dock directly on #browser / documentElement with position: fixed so no Zen container clips it
       const dockHost = document.getElementById("browser") || document.documentElement;
       dockHost.appendChild(debugDockEl);
 
@@ -698,61 +684,65 @@ function initForcecodeWindow() {
   }
 
   function renderToolbarAndHud(mode, urlMatch, nowMs) {
-    if (toolbarBtn) {
+    if (toolbarBtn && toolbarLabel) {
       if (mode === "setup") {
-        toolbarBtn.textContent = "CF Setup";
+        toolbarLabel.textContent = "Forcecode";
         toolbarBtn.dataset.state = "daily-pending";
       } else if (mode === "hard_focus_lock") {
-        toolbarBtn.textContent = "CF LOCKED";
+        toolbarLabel.textContent = "Locked";
         toolbarBtn.dataset.state = "locked";
       } else if (mode === "emergency_pause") {
         const leftSec = Math.max(0, (state.lock.emergencyPauseUntilMs - nowMs) / 1000);
-        toolbarBtn.textContent = `CF PAUSE ${Math.ceil(leftSec / 60)}m`;
+        toolbarLabel.textContent = `Paused ${Math.ceil(leftSec / 60)}m`;
         toolbarBtn.dataset.state = "paused";
       } else if (mode === "daily_gate") {
-        toolbarBtn.textContent = `CF Daily ○ 🔥${state.daily.currentStreak}`;
+        toolbarLabel.textContent =
+          state.daily.currentStreak > 0 ? `Daily · ${state.daily.currentStreak}d` : "Daily";
         toolbarBtn.dataset.state = "daily-pending";
       } else {
         const heatPct = Math.round(state.heat);
-        toolbarBtn.textContent =
-          heatPct >= 15
-            ? `CF ${heatPct}% 🔥${state.daily.currentStreak}`
-            : `CF ✓ 🔥${state.daily.currentStreak}`;
+        toolbarLabel.textContent =
+          heatPct >= 20
+            ? `${heatPct}%`
+            : state.daily.currentStreak > 0
+            ? `${state.daily.currentStreak}d`
+            : "Forcecode";
         toolbarBtn.dataset.state = heatPct >= 85 ? "locked" : "daily-done";
       }
     }
 
-    if (!warningBar || !heatPill) return;
+    if (!heatEdge || !heatEdgeFill || !toastEl) return;
 
     const zone = getHeatZone(state.heat);
+    const showFeedHeat = mode === "active" && urlMatch.kind === "feed" && (zone === "warm" || zone === "warning");
+
+    if (showFeedHeat) {
+      heatEdge.dataset.visible = "true";
+      heatEdge.dataset.tone = zone === "warning" ? "danger" : "warn";
+      heatEdgeFill.style.width = `${Math.min(100, Math.max(0, state.heat))}%`;
+    } else {
+      heatEdge.dataset.visible = "false";
+    }
+
     if (mode === "emergency_pause" && urlMatch.kind !== "feed") {
       const leftSec = Math.max(0, (state.lock.emergencyPauseUntilMs - nowMs) / 1000);
-      warningBar.dataset.visible = "true";
-      warningBar.dataset.tone = "pause";
-      warningText.textContent = `Forcecode Emergency Pause — Hard Focus resumes in ${formatDuration(
-        leftSec
-      )} (social feeds remain blocked)`;
-      warningActionBtn.textContent = "Open CF Problem";
-      heatPill.dataset.visible = "false";
+      toastEl.dataset.visible = "true";
+      toastEl.dataset.tone = "pause";
+      toastText.textContent = `Hard focus resumes in ${formatDuration(leftSec)}`;
+      toastActionBtn.textContent = "Open problem";
     } else if (mode === "active" && urlMatch.kind === "feed" && zone === "warning") {
       const secsLeft = estimateSecondsToLock(state.heat, config, urlMatch.multiplier || 1);
-      warningBar.dataset.visible = "true";
-      warningBar.dataset.tone = "danger";
-      warningText.textContent = `Doomscroll warning: ${Math.round(
-        state.heat
-      )}% heat — ~${formatDuration(secsLeft)} left before Hard Focus Mode`;
-      warningActionBtn.textContent = "Details";
-      heatPill.dataset.visible = "false";
+      toastEl.dataset.visible = "true";
+      toastEl.dataset.tone = "danger";
+      toastText.textContent = `${Math.round(state.heat)}% heat · ${formatDuration(secsLeft)} until lock`;
+      toastActionBtn.textContent = "Status";
+    } else if (mode === "active" && urlMatch.kind === "feed" && zone === "warm") {
+      toastEl.dataset.visible = "true";
+      toastEl.dataset.tone = "warn";
+      toastText.textContent = `${Math.round(state.heat)}% heat${urlMatch.highHook ? " · 1.5×" : ""}`;
+      toastActionBtn.textContent = "Status";
     } else {
-      warningBar.dataset.visible = "false";
-      if (mode === "active" && urlMatch.kind === "feed" && zone === "warm") {
-        heatPill.dataset.visible = "true";
-        heatPill.textContent = `Heat ${Math.round(state.heat)}%${
-          urlMatch.highHook ? " (1.5x)" : ""
-        }`;
-      } else {
-        heatPill.dataset.visible = "false";
-      }
+      toastEl.dataset.visible = "false";
     }
   }
 
@@ -897,59 +887,85 @@ function initForcecodeWindow() {
     lastOverlaySignature = signature;
 
     overlayEl.replaceChildren();
-    const card = el("div", "fc-card");
 
-    // Header
-    const header = el("div", "fc-card-header");
-    header.appendChild(
+    // Top quiet status rail (no boxed card)
+    const topRail = el("div", "fc-curtain-top");
+    const stateGroup = el("div", "fc-curtain-state");
+    const dot = el("span", "fc-state-dot");
+    dot.dataset.mode = mode;
+    stateGroup.appendChild(dot);
+    stateGroup.appendChild(
       el(
         "span",
-        `fc-badge ${isLock ? "fc-badge-lock" : "fc-badge-daily"}`,
+        "",
         mode === "hard_focus_lock"
-          ? "Hard Focus Mode"
+          ? "Hard focus"
           : mode === "emergency_pause"
-          ? "Emergency Pause — Social Blocked"
-          : "Daily Social Gate"
+          ? "Emergency pause · feeds blocked"
+          : "Daily social gate"
       )
     );
-    header.appendChild(
+    topRail.appendChild(stateGroup);
+
+    const range = isLock
+      ? getEscalatedLockRatingRange(state, config)
+      : { minRating: config.dailyMinRating, maxRating: config.dailyMaxRating };
+    topRail.appendChild(
       el(
         "span",
-        "fc-subtitle",
+        "",
         isLock
-          ? `Locks today: ${state.locksCompletedToday}`
-          : `Streak: 🔥 ${state.daily.currentStreak} (best ${state.daily.bestStreak})`
+          ? `Lock ${state.locksCompletedToday + 1} today · ${range.minRating}–${range.maxRating}`
+          : `${state.daily.dateKey} · Streak ${state.daily.currentStreak} (best ${state.daily.bestStreak})`
       )
     );
-    card.appendChild(header);
+    overlayEl.appendChild(topRail);
 
-    card.appendChild(
+    // Center open editorial workspace
+    const main = el("div", "fc-curtain-main");
+
+    const eyebrow = el("div", "fc-eyebrow");
+    if (problem) {
+      eyebrow.appendChild(el("span", "", `Codeforces ${problemKey(problem)}`));
+      if (problem.rating) {
+        eyebrow.appendChild(el("span", "", "·"));
+        eyebrow.appendChild(el("span", "fc-rating-text", String(problem.rating)));
+      }
+    } else {
+      eyebrow.appendChild(
+        el("span", "", isLock ? "Assigning penalty problem…" : "Assigning today's daily problem…")
+      );
+    }
+    main.appendChild(eyebrow);
+
+    main.appendChild(
       el(
-        "h2",
-        "fc-title",
-        isLock
-          ? "Doomscroll limit reached. Solve to unlock Zen."
-          : "Solve today's Daily Problem to unlock social feeds."
+        "h1",
+        "fc-hero-title",
+        problem
+          ? problem.name
+          : isLock
+          ? "Time to solve a problem."
+          : "Start with today's Daily."
       )
     );
 
-    card.appendChild(
+    if (problem && Array.isArray(problem.tags) && problem.tags.length > 0) {
+      main.appendChild(el("p", "fc-tags-inline", problem.tags.slice(0, 6).join("  ·  ")));
+    }
+
+    main.appendChild(
       el(
         "p",
-        "fc-subtitle",
+        "fc-curtain-desc",
         isLock
-          ? "Hard Focus Mode blocks all non-allowlisted tabs until Codeforces verifies your Accepted submission. Codeforces stays open."
-          : "X, Facebook, Instagram, and Threads feeds are gated until today's Daily Problem is Accepted. DMs and all other sites remain open."
+          ? "Your doomscroll heat reached 100%. Solve this problem on Codeforces to lift Hard Focus Mode."
+          : "Social feeds stay paused until today's Daily Problem is Accepted."
       )
     );
 
-    card.appendChild(
-      buildProblemBox(problem, isLock ? "Penalty Problem" : `Daily • ${state.daily.dateKey}`)
-    );
-
-    // Action buttons
+    // Native Zen action bar
     const actions = el("div", "fc-actions");
-
     if (problem) {
       const openBtn = el("button", "fc-btn fc-btn-primary", "Open on Codeforces");
       openBtn.addEventListener("click", () => openProblemTab(problem));
@@ -957,8 +973,8 @@ function initForcecodeWindow() {
 
       const verifyBtn = el(
         "button",
-        "fc-btn fc-btn-success",
-        isVerifying ? "Checking..." : "Verify AC"
+        "fc-btn",
+        isVerifying ? "Checking…" : "Check submission"
       );
       verifyBtn.disabled = isVerifying;
       verifyBtn.addEventListener("click", () => handleVerify(targetKind));
@@ -966,14 +982,14 @@ function initForcecodeWindow() {
 
       const rerollBtn = el(
         "button",
-        "fc-btn",
-        canReroll(entry) ? "Reroll (1 left)" : "Reroll used"
+        "fc-btn fc-btn-ghost",
+        canReroll(entry) ? "Reroll (1)" : "Reroll used"
       );
       rerollBtn.disabled = !canReroll(entry) || isVerifying;
       rerollBtn.addEventListener("click", () => handleReroll(targetKind));
       actions.appendChild(rerollBtn);
     } else {
-      const retryBtn = el("button", "fc-btn fc-btn-primary", "Retry Fetching Problem");
+      const retryBtn = el("button", "fc-btn fc-btn-primary", "Retry fetch");
       retryBtn.addEventListener("click", () => ensureRequiredProblemsAssigned());
       actions.appendChild(retryBtn);
     }
@@ -982,7 +998,7 @@ function initForcecodeWindow() {
       const pauseToggle = el(
         "button",
         "fc-btn fc-btn-ghost",
-        emergencyOpen ? "Cancel Emergency Pause" : "Emergency Pause (15m)"
+        emergencyOpen ? "Cancel pause" : "Pause 15m"
       );
       pauseToggle.addEventListener("click", () => {
         emergencyOpen = !emergencyOpen;
@@ -992,19 +1008,18 @@ function initForcecodeWindow() {
       });
       actions.appendChild(pauseToggle);
     }
-
-    card.appendChild(actions);
+    main.appendChild(actions);
 
     if (statusFeedback.text) {
-      const msg = el("div", "fc-status-msg", statusFeedback.text);
+      const msg = el("div", "fc-status-line", statusFeedback.text);
       if (statusFeedback.tone) msg.dataset.tone = statusFeedback.tone;
-      card.appendChild(msg);
+      main.appendChild(msg);
     }
 
-    // High-friction Emergency Pause panel (Hard Focus Mode only)
+    // Hairline-separated Emergency Pause drawer (Hard Focus only)
     if (mode === "hard_focus_lock" && emergencyOpen) {
-      const emBox = el("div", "fc-emergency-box");
-      const waitLabel = el("div", "fc-subtitle", "");
+      const emBox = el("div", "fc-emergency-drawer");
+      const waitLabel = el("div", "fc-status-line", "");
       waitLabel.id = "fc-emergency-wait-label";
       emBox.appendChild(waitLabel);
 
@@ -1012,7 +1027,7 @@ function initForcecodeWindow() {
 
       const input = el("input", "fc-input");
       input.type = "text";
-      input.placeholder = "Type the phrase above (paste disabled)...";
+      input.placeholder = "Type the phrase above (paste disabled)…";
       input.value = emergencyTypedPhrase;
       input.addEventListener("paste", (ev) => ev.preventDefault());
       input.addEventListener("input", () => {
@@ -1021,7 +1036,8 @@ function initForcecodeWindow() {
       });
       emBox.appendChild(input);
 
-      const confirmBtn = el("button", "fc-btn fc-btn-danger", "Confirm 15-Min Non-Social Pause");
+      const emActions = el("div", "fc-actions");
+      const confirmBtn = el("button", "fc-btn fc-btn-primary", "Confirm 15m pause");
       confirmBtn.id = "fc-emergency-confirm-btn";
       confirmBtn.disabled = true;
       confirmBtn.addEventListener("click", async () => {
@@ -1046,135 +1062,148 @@ function initForcecodeWindow() {
           renderOverlay(mode, true, true);
         }
       });
-      emBox.appendChild(confirmBtn);
+      emActions.appendChild(confirmBtn);
 
       if (isDebugActive()) {
-        const fillBtn = el("button", "fc-btn fc-btn-debug", "[DEBUG] Auto-Fill Phrase");
+        const fillBtn = el("button", "fc-btn-debug", "Fill phrase");
         fillBtn.addEventListener("click", () => {
           emergencyTypedPhrase = EMERGENCY_PHRASE;
           input.value = EMERGENCY_PHRASE;
           updateEmergencyCountdownInPlace(Date.now());
         });
-        emBox.appendChild(fillBtn);
+        emActions.appendChild(fillBtn);
       }
-      card.appendChild(emBox);
+      emBox.appendChild(emActions);
+      main.appendChild(emBox);
     }
 
-    overlayEl.appendChild(card);
+    overlayEl.appendChild(main);
+
+    // Bottom quiet whisper line
+    overlayEl.appendChild(
+      el(
+        "div",
+        "fc-curtain-foot",
+        isLock
+          ? "Codeforces stays open — switch to your Codeforces tab whenever you're ready."
+          : "Direct messages and all non-social tabs remain open."
+      )
+    );
+
     updateEmergencyCountdownInPlace(Date.now());
   }
 
   function renderModal() {
-    if (!modalEl) return;
+    if (!popoverBackdropEl || !popoverEl) return;
     if (!modalOpen) {
-      modalEl.dataset.visible = "false";
+      popoverBackdropEl.dataset.visible = "false";
       return;
     }
 
-    modalEl.dataset.visible = "true";
-    modalEl.replaceChildren();
+    popoverBackdropEl.dataset.visible = "true";
+    popoverEl.replaceChildren();
 
     const nowMs = Date.now();
     const mode = getEffectiveMode(state, config, nowMs);
-    const card = el("div", "fc-card");
 
-    const header = el("div", "fc-card-header");
-    header.appendChild(el("h2", "fc-title", "Forcecode"));
-    const closeBtn = el("button", "fc-btn fc-btn-ghost", "Close");
+    const header = el("div", "fc-pop-header");
+    const titleWrap = el("div", "");
+    titleWrap.appendChild(el("div", "fc-pop-title", "Forcecode"));
+    if (config.handle) {
+      titleWrap.appendChild(el("div", "fc-pop-handle", `@${config.handle}`));
+    }
+    header.appendChild(titleWrap);
+
+    const closeBtn = el("button", "fc-btn fc-btn-ghost fc-btn-sm", "Close");
     closeBtn.addEventListener("click", () => {
       modalOpen = false;
       renderModal();
     });
     header.appendChild(closeBtn);
-    card.appendChild(header);
+    popoverEl.appendChild(header);
 
     if (mode === "setup") {
-      card.appendChild(
+      popoverEl.appendChild(
         el(
           "p",
-          "fc-subtitle",
-          "Forcecode is in setup mode. Set your Codeforces handle in Sine → Forcecode preferences (about:preferences) to activate the Daily Social Gate and Heat Meter."
+          "fc-curtain-desc",
+          "Set your Codeforces handle in Sine → Forcecode preferences to enable the Daily Gate and Heat Meter."
         )
       );
-      const openPrefsBtn = el("button", "fc-btn fc-btn-primary", "Open Zen Preferences");
+      const actions = el("div", "fc-actions");
+      const openPrefsBtn = el("button", "fc-btn fc-btn-primary fc-btn-sm", "Open preferences");
       openPrefsBtn.addEventListener("click", () => {
         modalOpen = false;
         renderModal();
         try {
-          gBrowser.selectedTab = gBrowser.addTrustedTab("about:preferences");
+          if (typeof gBrowser.addTrustedTab === "function") {
+            gBrowser.selectedTab = gBrowser.addTrustedTab("about:preferences");
+          } else {
+            gBrowser.selectedTab = gBrowser.addTab("about:preferences", {
+              triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal(),
+            });
+          }
         } catch {}
       });
-      card.appendChild(openPrefsBtn);
-
-      if (isDebugActive()) {
-        const quickHandleBtn = el(
-          "button",
-          "fc-btn fc-btn-debug",
-          "[DEBUG] Set Test Handle (tourist) & Start"
-        );
-        quickHandleBtn.addEventListener("click", () => {
-          try {
-            Services.prefs.setStringPref("forcecode.cf.handle", "tourist");
-          } catch {}
-          config = readPreferences();
-          ensureRequiredProblemsAssigned();
-          renderAll(true);
-        });
-        card.appendChild(quickHandleBtn);
-      }
-
-      modalEl.appendChild(card);
+      actions.appendChild(openPrefsBtn);
+      popoverEl.appendChild(actions);
       return;
     }
 
-    // Stats strip
-    const stats = el("div", "fc-stats-grid");
-    const addStat = (label, value, id) => {
-      const box = el("div", "fc-stat");
-      box.appendChild(el("div", "fc-stat-label", label));
-      const valNode = el("div", "fc-stat-val", value);
-      if (id) valNode.id = id;
-      box.appendChild(valNode);
-      stats.appendChild(box);
-    };
-    addStat("Heat", `${Math.round(state.heat)}%`, "fc-modal-heat-val");
-    addStat("Daily Streak", `🔥 ${state.daily.currentStreak}`);
-    addStat("Locks Today", String(state.locksCompletedToday));
-    card.appendChild(stats);
+    // Compact heat meter section
+    const meterWrap = el("div", "fc-pop-meter");
+    const topRow = el("div", "fc-pop-row");
+    const heatLabel = el("span", "", "Heat ");
+    const heatStrong = el("strong", "", `${Math.round(state.heat)}%`);
+    heatStrong.id = "fc-modal-heat-val";
+    heatLabel.appendChild(heatStrong);
+    topRow.appendChild(heatLabel);
+    topRow.appendChild(
+      el("span", "", `Streak ${state.daily.currentStreak}d · Locks ${state.locksCompletedToday}`)
+    );
+    meterWrap.appendChild(topRow);
 
-    // Meter bar
     const track = el("div", "fc-meter-track");
     const fill = el("div", "fc-meter-fill");
     fill.id = "fc-modal-meter-fill";
     fill.style.width = `${Math.min(100, Math.max(0, state.heat))}%`;
+    fill.dataset.tone = state.heat >= 85 ? "danger" : state.heat >= 60 ? "warn" : "";
     track.appendChild(fill);
-    card.appendChild(track);
+    meterWrap.appendChild(track);
 
     const idleSec = Math.floor(getIdleTimeMs() / 1000);
     const liveSummary = el(
-      "p",
-      "fc-subtitle",
-      `Handle: ${config.handle} • Mode: ${mode} • Recent 30m visits: ${
-        state.recentVisitTimestamps.length
-      } • OS Idle: ${idleSec}s / ${config.idleSeconds}s`
+      "div",
+      "fc-pop-row",
+      `Idle ${idleSec}s/${config.idleSeconds}s · ${state.recentVisitTimestamps.length} visits (30m)`
     );
     liveSummary.id = "fc-modal-live-summary";
-    card.appendChild(liveSummary);
+    meterWrap.appendChild(liveSummary);
+    popoverEl.appendChild(meterWrap);
 
-    // Daily Problem card
+    // Daily problem section
     if (config.dailyEnabled) {
-      card.appendChild(
-        buildProblemBox(
-          state.daily.problem,
-          state.daily.completed
-            ? `Daily Solved ✓ • ${state.daily.dateKey}`
-            : `Daily Pending • ${state.daily.dateKey}`
+      popoverEl.appendChild(el("div", "fc-pop-divider"));
+
+      const dailyWrap = el("div", "fc-pop-problem");
+      const metaLine = state.daily.problem
+        ? `${state.daily.completed ? "Daily solved" : "Daily"} · ${problemKey(
+            state.daily.problem
+          )} · ${state.daily.problem.rating || ""}`
+        : `Daily · ${state.daily.dateKey}`;
+      dailyWrap.appendChild(el("div", "fc-pop-handle", metaLine));
+      dailyWrap.appendChild(
+        el(
+          "div",
+          "fc-pop-problem-name",
+          state.daily.problem ? state.daily.problem.name : "Fetching problem…"
         )
       );
+      popoverEl.appendChild(dailyWrap);
 
       const dailyActions = el("div", "fc-actions");
       if (state.daily.problem) {
-        const openDaily = el("button", "fc-btn fc-btn-primary", "Open Daily Problem");
+        const openDaily = el("button", "fc-btn fc-btn-primary fc-btn-sm", "Open");
         openDaily.addEventListener("click", () => {
           modalOpen = false;
           renderModal();
@@ -1185,8 +1214,8 @@ function initForcecodeWindow() {
         if (!state.daily.completed) {
           const verifyDaily = el(
             "button",
-            "fc-btn fc-btn-success",
-            isVerifying ? "Checking..." : "Verify Daily AC"
+            "fc-btn fc-btn-sm",
+            isVerifying ? "Checking…" : "Check AC"
           );
           verifyDaily.disabled = isVerifying;
           verifyDaily.addEventListener("click", () => handleVerify("daily"));
@@ -1194,8 +1223,8 @@ function initForcecodeWindow() {
 
           const rerollDaily = el(
             "button",
-            "fc-btn",
-            canReroll(state.daily) ? "Reroll Daily (1 left)" : "Reroll used"
+            "fc-btn fc-btn-ghost fc-btn-sm",
+            canReroll(state.daily) ? "Reroll" : "Used"
           );
           rerollDaily.disabled = !canReroll(state.daily) || isVerifying;
           rerollDaily.addEventListener("click", () => handleReroll("daily"));
@@ -1203,29 +1232,27 @@ function initForcecodeWindow() {
         }
       }
 
-      const refreshCacheBtn = el("button", "fc-btn fc-btn-ghost", "Refresh CF Cache");
+      const refreshCacheBtn = el("button", "fc-btn fc-btn-ghost fc-btn-sm", "Refresh");
       refreshCacheBtn.addEventListener("click", async () => {
-        statusFeedback = { text: "Refreshing Codeforces problemset & solved history...", tone: "" };
+        statusFeedback = { text: "Refreshing Codeforces cache…", tone: "" };
         renderModal();
         try {
           await loadOrFetchCfCache(true);
-          statusFeedback = { text: "Codeforces cache refreshed.", tone: "success" };
+          statusFeedback = { text: "Cache refreshed.", tone: "success" };
         } catch (err) {
-          statusFeedback = { text: `Cache refresh failed: ${err.message}`, tone: "error" };
+          statusFeedback = { text: `Refresh failed: ${err.message}`, tone: "error" };
         }
         renderModal();
       });
       dailyActions.appendChild(refreshCacheBtn);
-      card.appendChild(dailyActions);
+      popoverEl.appendChild(dailyActions);
     }
 
     if (statusFeedback.text) {
-      const msg = el("div", "fc-status-msg", statusFeedback.text);
+      const msg = el("div", "fc-status-line", statusFeedback.text);
       if (statusFeedback.tone) msg.dataset.tone = statusFeedback.tone;
-      card.appendChild(msg);
+      popoverEl.appendChild(msg);
     }
-
-    modalEl.appendChild(card);
   }
 
   function renderDebugDock(mode, urlMatch, blocked) {
@@ -1235,8 +1262,7 @@ function initForcecodeWindow() {
     if (!active) return;
 
     if (debugIdleToggleBtn) {
-      debugIdleToggleBtn.textContent =
-        debugMockIdleMs != null ? "Use Real Idle" : "Sim Idle (40s)";
+      debugIdleToggleBtn.textContent = debugMockIdleMs != null ? "Real Idle" : "Sim Idle";
     }
     if (debugHandleBtn) {
       debugHandleBtn.style.display = config.handle ? "none" : "";
@@ -1245,7 +1271,7 @@ function initForcecodeWindow() {
       const idleSec = Math.floor(getIdleTimeMs() / 1000);
       const focused = Services.focus.activeWindow === window;
       const dailyInfo = state.daily.completed
-        ? `solved (🔥${state.daily.currentStreak})`
+        ? `solved (${state.daily.currentStreak}d)`
         : state.daily.problem
         ? problemKey(state.daily.problem)
         : "unassigned";
@@ -1260,16 +1286,19 @@ function initForcecodeWindow() {
     }
   }
 
-  function updateModalMetricsInPlace(mode) {
-    if (!modalOpen || !modalEl) return;
-    const heatNode = modalEl.querySelector("#fc-modal-heat-val");
-    const fillNode = modalEl.querySelector("#fc-modal-meter-fill");
-    const summaryNode = modalEl.querySelector("#fc-modal-live-summary");
+  function updateModalMetricsInPlace() {
+    if (!modalOpen || !popoverEl) return;
+    const heatNode = popoverEl.querySelector("#fc-modal-heat-val");
+    const fillNode = popoverEl.querySelector("#fc-modal-meter-fill");
+    const summaryNode = popoverEl.querySelector("#fc-modal-live-summary");
     if (heatNode) heatNode.textContent = `${Math.round(state.heat)}%`;
-    if (fillNode) fillNode.style.width = `${Math.min(100, Math.max(0, state.heat))}%`;
+    if (fillNode) {
+      fillNode.style.width = `${Math.min(100, Math.max(0, state.heat))}%`;
+      fillNode.dataset.tone = state.heat >= 85 ? "danger" : state.heat >= 60 ? "warn" : "";
+    }
     if (summaryNode) {
       const idleSec = Math.floor(getIdleTimeMs() / 1000);
-      summaryNode.textContent = `Handle: ${config.handle} • Mode: ${mode} • Recent 30m visits: ${state.recentVisitTimestamps.length} • OS Idle: ${idleSec}s / ${config.idleSeconds}s`;
+      summaryNode.textContent = `Idle ${idleSec}s/${config.idleSeconds}s · ${state.recentVisitTimestamps.length} visits (30m)`;
     }
   }
 
