@@ -1,0 +1,420 @@
+/* Forcecode — Zen Browser / Firefox Sine Chrome Styles */
+
+#tabbrowser-tabbox {
+  position: relative !important;
+}
+
+/* Toolbar status button (visible in Normal Mode; Compact Mode uses floating pill + Alt+Shift+C) */
+#forcecode-toolbar-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  margin: 0 4px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(20, 22, 28, 0.72);
+  color: #e6ebf5;
+  font-size: 11.5px;
+  font-weight: 600;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, transform 120ms ease;
+}
+
+#forcecode-toolbar-btn:hover {
+  background: rgba(34, 38, 48, 0.92);
+  border-color: rgba(255, 255, 255, 0.28);
+}
+
+#forcecode-toolbar-btn[data-state="daily-pending"] {
+  border-color: rgba(245, 158, 11, 0.55);
+  color: #fde68a;
+}
+
+#forcecode-toolbar-btn[data-state="daily-done"] {
+  border-color: rgba(34, 197, 94, 0.45);
+  color: #bbf7d0;
+}
+
+#forcecode-toolbar-btn[data-state="locked"] {
+  border-color: rgba(239, 68, 68, 0.75);
+  background: rgba(127, 29, 29, 0.75);
+  color: #fecaca;
+}
+
+#forcecode-toolbar-btn[data-state="paused"] {
+  border-color: rgba(56, 189, 248, 0.65);
+  color: #bae6fd;
+}
+
+/* Viewport-scoped chrome layer: covers ONLY the tab webpage, never Zen's sidebar or URL bar */
+#forcecode-viewport-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 2147483640;
+  pointer-events: none;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+  color: #eef2f7;
+  box-sizing: border-box;
+}
+
+#forcecode-viewport-layer * {
+  box-sizing: border-box;
+}
+
+/* Compact-Mode-safe warning banner (85-99% heat or Emergency Pause active) */
+#forcecode-warning-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 16px;
+  background: linear-gradient(90deg, rgba(153, 27, 27, 0.96), rgba(185, 28, 28, 0.94));
+  border-bottom: 1px solid rgba(252, 165, 165, 0.35);
+  color: #fff5f5;
+  font-size: 12.5px;
+  font-weight: 600;
+  pointer-events: auto;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.38);
+}
+
+#forcecode-warning-bar[data-visible="true"] {
+  display: flex;
+}
+
+#forcecode-warning-bar[data-tone="pause"] {
+  background: linear-gradient(90deg, rgba(12, 74, 110, 0.96), rgba(7, 89, 133, 0.94));
+  border-bottom-color: rgba(125, 211, 252, 0.35);
+  color: #e0f2fe;
+}
+
+/* Compact-Mode-safe floating heat pill (60-84% heat) */
+#forcecode-heat-pill {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  display: none;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+  border-radius: 999px;
+  background: rgba(17, 19, 25, 0.92);
+  border: 1px solid rgba(245, 158, 11, 0.55);
+  color: #fde68a;
+  font-size: 12px;
+  font-weight: 600;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  cursor: pointer;
+  pointer-events: auto;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(10px);
+}
+
+#forcecode-heat-pill[data-visible="true"] {
+  display: inline-flex;
+}
+
+/* Blocking Lock Overlay (Daily Social Gate & Hard Focus Mode) + Status Modal */
+#forcecode-overlay,
+#forcecode-modal {
+  position: absolute;
+  inset: 0;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(10, 12, 17, 0.93);
+  backdrop-filter: blur(14px);
+  pointer-events: auto;
+  overflow-y: auto;
+}
+
+#forcecode-overlay[data-visible="true"],
+#forcecode-modal[data-visible="true"] {
+  display: flex;
+}
+
+#forcecode-modal {
+  z-index: 2;
+  background: rgba(10, 12, 17, 0.78);
+}
+
+.fc-card {
+  width: 100%;
+  max-width: 540px;
+  background: #13161f;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 16px;
+  padding: 24px 26px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.6);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.fc-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.fc-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.fc-badge-lock {
+  background: rgba(239, 68, 68, 0.16);
+  border: 1px solid rgba(239, 68, 68, 0.45);
+  color: #fca5a5;
+}
+
+.fc-badge-daily {
+  background: rgba(245, 158, 11, 0.16);
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  color: #fcd34d;
+}
+
+.fc-badge-ok {
+  background: rgba(34, 197, 94, 0.16);
+  border: 1px solid rgba(34, 197, 94, 0.45);
+  color: #86efac;
+}
+
+.fc-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  color: #f8fafc;
+  line-height: 1.3;
+}
+
+.fc-subtitle {
+  margin: 0;
+  font-size: 13.5px;
+  color: #94a3b8;
+  line-height: 1.5;
+}
+
+.fc-problem-box {
+  background: #0c0e14;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 12px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.fc-problem-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  color: #94a3b8;
+}
+
+.fc-rating-pill {
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: rgba(168, 85, 247, 0.18);
+  border: 1px solid rgba(192, 132, 252, 0.4);
+  color: #e9d5ff;
+  font-weight: 700;
+}
+
+.fc-problem-name {
+  font-size: 16.5px;
+  font-weight: 700;
+  color: #f1f5f9;
+}
+
+.fc-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.fc-tag {
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.06);
+  color: #cbd5e1;
+  font-size: 11px;
+}
+
+.fc-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.fc-btn {
+  appearance: none;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: #1e2330;
+  color: #f1f5f9;
+  border-radius: 9px;
+  padding: 9px 14px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease, opacity 120ms ease;
+}
+
+.fc-btn:hover:not(:disabled) {
+  background: #283042;
+  border-color: rgba(255, 255, 255, 0.28);
+}
+
+.fc-btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.fc-btn-primary {
+  background: #2563eb;
+  border-color: #3b82f6;
+  color: #ffffff;
+}
+
+.fc-btn-primary:hover:not(:disabled) {
+  background: #1d4ed8;
+  border-color: #60a5fa;
+}
+
+.fc-btn-success {
+  background: #15803d;
+  border-color: #22c55e;
+  color: #ffffff;
+}
+
+.fc-btn-success:hover:not(:disabled) {
+  background: #166534;
+}
+
+.fc-btn-ghost {
+  background: transparent;
+  border-color: rgba(255, 255, 255, 0.12);
+  color: #94a3b8;
+}
+
+.fc-btn-danger {
+  background: rgba(153, 27, 27, 0.45);
+  border-color: rgba(239, 68, 68, 0.5);
+  color: #fecaca;
+}
+
+.fc-status-msg {
+  font-size: 12.5px;
+  color: #93c5fd;
+  min-height: 18px;
+}
+
+.fc-status-msg[data-tone="error"] {
+  color: #fca5a5;
+}
+
+.fc-status-msg[data-tone="success"] {
+  color: #86efac;
+}
+
+/* Meter bar inside Status Modal */
+.fc-meter-track {
+  width: 100%;
+  height: 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.fc-meter-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #22c55e, #f59e0b 65%, #ef4444 90%);
+  transition: width 200ms linear;
+}
+
+.fc-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.fc-stat {
+  background: #0c0e14;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+
+.fc-stat-label {
+  font-size: 11px;
+  color: #94a3b8;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.fc-stat-val {
+  margin-top: 4px;
+  font-size: 16px;
+  font-weight: 700;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: #f8fafc;
+}
+
+/* Emergency Pause drawer */
+.fc-emergency-box {
+  margin-top: 4px;
+  padding: 14px;
+  border-radius: 12px;
+  background: rgba(127, 29, 29, 0.22);
+  border: 1px solid rgba(239, 68, 68, 0.35);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.fc-phrase-target {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.35);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  color: #fde68a;
+  user-select: none;
+}
+
+.fc-input {
+  width: 100%;
+  padding: 9px 11px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: #0c0e14;
+  color: #f8fafc;
+  font-size: 13px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.fc-input:focus {
+  outline: none;
+  border-color: #60a5fa;
+}

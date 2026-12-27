@@ -1,0 +1,96 @@
+[
+  {
+    "type": "text",
+    "label": "**Forcecode — Codeforces Account & Ratings**",
+    "size": "16px",
+    "margin": "4px 0px"
+  },
+  {
+    "type": "string",
+    "label": "Codeforces Handle (required to activate locks)",
+    "property": "forcecode.cf.handle"
+  },
+  {
+    "type": "string",
+    "label": "Daily Problem Min Rating (default: 1800)",
+    "property": "forcecode.daily.minRating"
+  },
+  {
+    "type": "string",
+    "label": "Daily Problem Max Rating (default: 2200)",
+    "property": "forcecode.daily.maxRating"
+  },
+  {
+    "type": "string",
+    "label": "Hard Focus Lock Min Rating (default: 1600)",
+    "property": "forcecode.lock.minRating"
+  },
+  {
+    "type": "string",
+    "label": "Hard Focus Lock Max Rating (default: 2000)",
+    "property": "forcecode.lock.maxRating"
+  },
+  {
+    "type": "separator"
+  },
+  {
+    "type": "text",
+    "label": "**Heat Meter & Activity Gating**",
+    "size": "16px",
+    "margin": "4px 0px"
+  },
+  {
+    "type": "string",
+    "label": "Max Continuous Feed Minutes before 100% Heat (default: 10)",
+    "property": "forcecode.heat.maxMinutes"
+  },
+  {
+    "type": "string",
+    "label": "OS Input Idle Timeout in Seconds — treats idle tabs as nothing (default: 30)",
+    "property": "forcecode.heat.idleSeconds"
+  },
+  {
+    "type": "checkbox",
+    "label": "Exempt DMs (/messages, /messenger, /direct) from heat and Daily Gate",
+    "property": "forcecode.heat.exemptDMs"
+  },
+  {
+    "type": "checkbox",
+    "label": "1.5x heat speed on Reels, Watch, and Explore feeds",
+    "property": "forcecode.heat.reelsMultiplier"
+  },
+  {
+    "type": "checkbox",
+    "label": "Compulsive re-check penalty (+8 heat from 4th visit within 30 min)",
+    "property": "forcecode.heat.recheckPenalty"
+  },
+  {
+    "type": "checkbox",
+    "label": "Same-day difficulty escalation (+100 rating per repeat lock)",
+    "property": "forcecode.lock.escalateRating"
+  },
+  {
+    "type": "separator"
+  },
+  {
+    "type": "text",
+    "label": "**Hard Focus Mode & Safety**",
+    "size": "16px",
+    "margin": "4px 0px"
+  },
+  {
+    "type": "checkbox",
+    "label": "Enable Hard Daily Social Gate (blocks X/FB/IG/Threads until Daily is solved)",
+    "property": "forcecode.daily.enabled"
+  },
+  {
+    "type": "string",
+    "label": "Extra Hard Focus Allowlist Domains (comma-separated, codeforces.com is always allowed)",
+    "property": "forcecode.lock.allowlist"
+  },
+  {
+    "type": "checkbox",
+    "label": "Guard about:preferences & about:addons during Hard Focus Mode (disable while testing)",
+    "property": "forcecode.lock.guardSettings"
+  }
+]
