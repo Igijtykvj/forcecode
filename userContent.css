@@ -156,35 +156,31 @@
     transition: visibility 0s linear 0ms !important;
   }
 
-  /* Quiet hover-reveal for sub-nav, sidebar, and footer */
+  /* Quiet hover-reveal for sub-nav and sidebar; hide footer */
   #body .second-level-menu {
-    opacity: 0.45 !important;
-    transition: opacity 160ms ease !important;
+    opacity: 0.18 !important;
+    transition: opacity 180ms ease 200ms !important;
   }
 
   #body .second-level-menu:hover,
   #body .second-level-menu:focus-within {
     opacity: 1 !important;
+    transition: opacity 150ms ease 0ms !important;
   }
 
   #body #sidebar {
-    opacity: 0.22 !important;
-    transition: opacity 160ms ease !important;
+    opacity: 0.1 !important;
+    transition: opacity 200ms ease 300ms !important;
   }
 
   #body #sidebar:hover,
   #body #sidebar:focus-within {
     opacity: 1 !important;
+    transition: opacity 150ms ease 0ms !important;
   }
 
   #body #footer {
-    opacity: 0.15 !important;
-    transition: opacity 160ms ease !important;
-  }
-
-  #body #footer:hover,
-  #body #footer:focus-within {
-    opacity: 0.85 !important;
+    display: none !important;
   }
 
   #body .problem-statement .sample-tests .sample-test .input,
