@@ -3307,6 +3307,7 @@
     let cfCache = null;
     let lastTelemetry = null;
     const injectedFrameLoaders = new WeakSet();
+    const injectedCfFrameLoaders = new WeakSet();
     const browserTelemetry = new WeakMap();
     let stateLoaded = false;
     let isTicking = false;
@@ -3887,9 +3888,6 @@
           return;
         }
         if (message?.name !== CF_PROBLEM_HTML_MESSAGE) return;
-        if (embeddedBrowserEl && message.target && message.target !== embeddedBrowserEl) {
-          return;
-        }
         const html = String(message.data?.html || "");
         const capturedUrl = String(message.data?.url || "");
         if (!html) return;
@@ -5121,6 +5119,24 @@
       }
     }
 
+    function ensureCfFrameInjected(browser) {
+      if (!browser) return;
+      const url = browser.currentURI?.spec || "";
+      const match = classifyUrl(url, config);
+      if (match.kind !== "codeforces") return;
+
+      const loader = browser.frameLoader;
+      if (!loader || injectedCfFrameLoaders.has(loader)) return;
+
+      try {
+        browser.messageManager?.loadFrameScript(CF_CAPTURE_FRAME_SCRIPT, false);
+        injectedCfFrameLoaders.add(loader);
+        debugLog("Injected CF theme/capture frame", { host: match.hostname });
+      } catch (err) {
+        debugLog("Failed injecting CF frame", { error: err.message }, "error");
+      }
+    }
+
     function consumeTelemetryForBrowser(browser, nowMs = Date.now()) {
       if (!browser) return null;
       const entry = browserTelemetry.get(browser);
@@ -5182,6 +5198,7 @@
 
           const selectedBrowser = gBrowser?.selectedBrowser;
           ensureTelemetryFrameInjected(selectedBrowser);
+          ensureCfFrameInjected(selectedBrowser);
           const telemetry = consumeTelemetryForBrowser(selectedBrowser, nowMs);
           lastTelemetry = telemetry;
 
@@ -5255,7 +5272,9 @@
     // Event listeners & observers
     const progressListener = {
       onLocationChange(browser) {
-        ensureTelemetryFrameInjected(browser || gBrowser?.selectedBrowser);
+        const target = browser || gBrowser?.selectedBrowser;
+        ensureTelemetryFrameInjected(target);
+        ensureCfFrameInjected(target);
         const url = getCurrentTabUrl();
         const match = classifyUrl(url, config);
         debugLog("Navigation", { kind: match.kind, platform: match.platform, mult: match.multiplier, host: match.hostname });
@@ -5315,7 +5334,9 @@
     };
 
     function onTabSelect() {
-      ensureTelemetryFrameInjected(gBrowser?.selectedBrowser);
+      const selectedBrowser = gBrowser?.selectedBrowser;
+      ensureTelemetryFrameInjected(selectedBrowser);
+      ensureCfFrameInjected(selectedBrowser);
       const url = getCurrentTabUrl();
       const match = classifyUrl(url, config);
       debugLog("Tab selected", { kind: match.kind, platform: match.platform, host: match.hostname });
@@ -5365,6 +5386,10 @@
         window.messageManager?.addMessageListener(CF_PROBLEM_HTML_MESSAGE, cfCaptureListener);
         window.messageManager?.addMessageListener(CF_CAPTURE_DEBUG_MESSAGE, cfCaptureListener);
         ensureTelemetryFrameInjected(gBrowser?.selectedBrowser);
+        ensureCfFrameInjected(gBrowser?.selectedBrowser);
+        for (const tab of gBrowser?.tabs || []) {
+          ensureCfFrameInjected(tab?.linkedBrowser);
+        }
         debugLog("Content telemetry listener ready", { script: TELEMETRY_FRAME_SCRIPT }, "event");
       } catch (err) {
         debugLog("Content telemetry listener error", { error: err.message }, "error");
