@@ -468,11 +468,16 @@ function initForcecodeWindow() {
     openUrlInTab(problemUrl(problem), { reusePrefix: true });
   }
 
-  function openSubmitTab(problem) {
-    if (!problem || problem.contestId == null || !problem.index) return;
-    const submitUrl = `https://codeforces.com/contest/${problem.contestId}/submit?problemIndex=${encodeURIComponent(
+  function buildSubmitUrl(problem) {
+    if (!problem || problem.contestId == null || !problem.index) return "";
+    return `https://codeforces.com/contest/${problem.contestId}/submit?problemIndex=${encodeURIComponent(
       String(problem.index).trim().toUpperCase()
     )}`;
+  }
+
+  function openSubmitTab(problem) {
+    const submitUrl = buildSubmitUrl(problem);
+    if (!submitUrl) return;
     openUrlInTab(submitUrl, { reusePrefix: false });
   }
 
@@ -1409,6 +1414,21 @@ function initForcecodeWindow() {
       cppNowBtn.style.display = isLaunchingVscode && config.vscodeUseCph ? "" : "none";
       cppNowBtn.addEventListener("click", () => abortVscodeLaunch("fallback"));
       actions.appendChild(cppNowBtn);
+
+      const submitBtn = el("button", "fc-btn fc-btn-sm", "Submit");
+      submitBtn.addEventListener("click", () => {
+        const submitUrl = buildSubmitUrl(problem);
+        if (!submitUrl) return;
+        ensureEmbeddedBrowser(problem);
+        if (embeddedBrowserEl) {
+          loadUrlIntoEmbeddedBrowser(embeddedBrowserEl, submitUrl);
+          debugLog("Navigated embedded CF browser to Submit", {
+            key: pKey,
+            url: submitUrl,
+          });
+        }
+      });
+      actions.appendChild(submitBtn);
 
       const verifyBtn = el(
         "button",

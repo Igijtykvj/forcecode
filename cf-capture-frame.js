@@ -121,6 +121,34 @@
         border: 1px solid rgba(255, 255, 255, 0.18) !important;
         border-radius: 5px !important;
       }
+      #pageContent .submit-form, #pageContent .table-form,
+      #pageContent .table-form td, #pageContent .field-name,
+      #pageContent .shiftUp, #pageContent .notice {
+        color: #f4f4f6 !important;
+        background: transparent !important;
+      }
+      #pageContent select, #pageContent textarea,
+      #pageContent input[type="text"], #pageContent input[type="file"],
+      #pageContent input[type="number"] {
+        background: rgba(24, 24, 27, 0.85) !important;
+        color: #f4f4f6 !important;
+        border: 1px solid rgba(255, 255, 255, 0.22) !important;
+        border-radius: 6px !important;
+        padding: 4px 8px !important;
+      }
+      #pageContent select option {
+        background: #18181b !important;
+        color: #f4f4f6 !important;
+      }
+      #pageContent input[type="submit"], #pageContent button, #pageContent .submit {
+        background: #ededf0 !important;
+        color: #121214 !important;
+        border: 1px solid rgba(255, 255, 255, 0.2) !important;
+        border-radius: 6px !important;
+        padding: 5px 14px !important;
+        font-weight: 600 !important;
+        cursor: pointer !important;
+      }
     }
     @media (prefers-color-scheme: light) {
       :root, html, body, #pageContent, .problem-statement, .ttypography,
@@ -142,6 +170,24 @@
         background: rgba(0, 0, 0, 0.04) !important;
         color: #18181b !important;
         border-color: rgba(0, 0, 0, 0.1) !important;
+      }
+      #pageContent select, #pageContent textarea,
+      #pageContent input[type="text"], #pageContent input[type="file"],
+      #pageContent input[type="number"] {
+        background: rgba(255, 255, 255, 0.85) !important;
+        color: #18181b !important;
+        border: 1px solid rgba(0, 0, 0, 0.2) !important;
+        border-radius: 6px !important;
+        padding: 4px 8px !important;
+      }
+      #pageContent input[type="submit"], #pageContent button, #pageContent .submit {
+        background: #18181b !important;
+        color: #ffffff !important;
+        border: 1px solid rgba(0, 0, 0, 0.2) !important;
+        border-radius: 6px !important;
+        padding: 5px 14px !important;
+        font-weight: 600 !important;
+        cursor: pointer !important;
       }
     }
   `;
