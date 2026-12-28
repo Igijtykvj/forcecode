@@ -1,13 +1,17 @@
 {
   "name": "forcecode",
-  "version": "0.3.11",
+  "version": "0.3.12",
   "description": "Zen Browser / Firefox Sine mod with an activity-gated doomscroll heat meter (X, Facebook, Instagram, Threads), Daily Codeforces Problem gate, and Hard Focus Mode.",
   "type": "module",
   "scripts": {
     "build": "node scripts/build.mjs",
     "build:debug": "node scripts/build.mjs --debug",
-    "check": "node --check forcecode.uc.mjs",
-    "test": "node --test tests/*.test.mjs"
+    "check": "node --check forcecode.uc.mjs && node --check dist/forcecode.uc.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "install:zen": "node scripts/install.mjs",
+    "install:zen:debug": "node scripts/install.mjs --debug",
+    "uninstall:zen": "node scripts/install.mjs uninstall",
+    "status:zen": "node scripts/install.mjs status"
   },
   "engines": {
     "node": ">=20.0.0"

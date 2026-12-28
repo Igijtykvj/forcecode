@@ -7,6 +7,9 @@ desktop.ini
 .vscode/
 .idea/
 
+# Build artifacts
+dist/
+
 # Dependencies & logs
 node_modules/
 *.log

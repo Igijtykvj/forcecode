@@ -38,22 +38,27 @@ Once today's Daily Problem is solved, social feeds unlock under a behavioral hea
 
 ## Installing in Zen Browser (with Sine)
 
-### Local Development Install
-1. Build the standalone Sine script (already built in this repo, re-run after editing `src/`):
-   ```powershell
-   npm run build
-   ```
-2. Find your Zen Browser profile directory via `about:support` → **Profile Folder** → **Open Folder**.
-3. Copy (or create a Windows directory junction/symlink of) this repo into:
-   ```text
-   <ZenProfile>\chrome\sine-mods\forcecode\
-   ```
-   Example symlink in PowerShell (Admin or Developer Mode):
-   ```powershell
-   New-Item -ItemType Junction -Path "$env:APPDATA\zen\Profiles\<your-profile>\chrome\sine-mods\forcecode" -Target "d:\Projekt\Building\Forcecode"
-   ```
-4. **Required for GitHub-installed Sine JS mods**: Enable **`sine.allow-unsafe-js`** (`true`) in Sine settings (Allow external/unsafe JS) or via `about:config` — Sine intentionally skips scripts from non-store GitHub repos unless this preference is enabled. Then restart Zen Browser.
-5. Open **Sine → Forcecode settings** and enter your **Codeforces handle**. Forcecode stays in setup mode (non-blocking) until your handle is configured.
+### Local Install (Recommended, Windows)
+Run one command from this repo — it builds a self-contained 4-file package into `dist/` (with `telemetry-frame.js` and `cf-capture-frame.js` inlined as `data:` URIs), auto-detects your Zen Browser profile from `%APPDATA%\zen\profiles.ini`, links `<ZenProfile>\chrome\sine-mods\forcecode` → `dist\`, and registers Forcecode in Sine's `mods.json` (backing up `mods.json` first and setting `"no-updates": true`):
+
+```powershell
+# Production install (links dist/ and registers in Sine mods.json)
+npm run install:zen
+
+# Debug install (enables Debug Tools UI, 3s Emergency Pause, live logs)
+npm run install:zen:debug
+
+# Inspect detected profile, junction target, build mode, and Sine preflight checks
+npm run status:zen
+
+# Remove junction and mods.json entry (preserves dist/ and forcecode-state.json)
+npm run uninstall:zen
+```
+
+Pass `-- --profile <name-or-path>` if you have multiple Zen profiles (e.g. `npm run install:zen -- --profile "Default (release)"`). After editing `src/`, just run `npm run build` (or `npm run build:debug`) and restart Zen — `dist/` updates in place through the junction.
+
+1. **Required for non-store Sine JS mods**: Enable **`sine.allow-unsafe-js`** (`true`) in Sine settings (Allow external/unsafe JS) or via `about:config` — Sine skips scripts from non-store mods unless this preference is enabled. Then restart Zen Browser.
+2. Open **Sine → Forcecode settings** and enter your **Codeforces handle**. Forcecode stays in setup mode (non-blocking) until your handle is configured.
 
 ### Fast Smoke-Test Settings
 For quick testing, temporarily set in Sine → Forcecode settings:
@@ -90,3 +95,40 @@ When built with `npm run build:debug` (or when **Enable Debug Tools** is checked
 - Includes live telemetry (`mode`, `heat%`, `OS idle`, `focus`, `url match`, `daily`, `lock`), a **built-in scrollable live log viewer** (`Clear Log`), and one-click controls: **`Set Handle (tourist)`**, **`+25% Heat`**, **`Trigger Lock`**, **`Mock Daily AC`**, **`Mock Lock AC`**, **`Sim Idle (40s)`**, **`Modal`**, and **`Reset State`**.
 - **Emergency Pause** uses a **3-second** countdown (instead of 60s) with an **`Auto-Fill Phrase`** button.
 - Run `npm run build` before normal daily use to strip the always-on debug flag.
+
+---
+
+## System Overview
+Forcecode is a zero-dependency Zen Browser / Firefox Sine JS mod structured into three layers:
+1. **Pure Domain Core** (`./src/core/README.md`): URL classification, Codeforces API & problem selection, Daily Problem rollover/streaks, Heat Meter v2 scoring, safe HTML/TeX-to-MathML problem parsing, and VS Code / CPH integration.
+2. **Privileged Chrome Runtime** (`./src/chrome/README.md`): Browser chrome UI, `IOUtils` persistence, `Services.prefs`/`Services.obs` synchronization, embedded Codeforces `<browser>`, and frame script injection, bundled with the core into `forcecode.uc.mjs` via `./scripts/README.md`.
+3. **Content Frame Scripts & Mod Manifests** (root directory): Passive frame scripts (`telemetry-frame.js`, `cf-capture-frame.js`) communicating with chrome over Firefox frame message managers, plus Sine mod wiring (`theme.json`, `preferences.json`, `chrome.css`).
+
+## Local Interface & Invariants
+- **Frame Scripts**:
+  - `[cf-capture-frame.js:ForcecodeCfCaptureFrame]` Content frame script exposing `frameGlobal.__forcecodeCfCaptureCleanup`, listening for `Forcecode:StopCapture`, and emitting `Forcecode:ProblemHtml` (`{ url, html, styled }`) and `Forcecode:CaptureDebug` (`{ event, url|error }`). Restricts styling and capture strictly to `codeforces.com` / `*.codeforces.com` (`isCodeforcesHost`), injects `CF_EMBED_CSS` only when `#body`, `#pageContent`, or `.problem-statement` is present (`styledWindows` `WeakSet`), deduplicates sends by `${href}|${html.length}`, guards dead CPOW wrappers (`getWin`), and cleans up only when `event.target === frameGlobal`.
+  - `[telemetry-frame.js:ForcecodeTelemetryFrame]` Content frame script exposing `frameGlobal.__forcecodeTelemetryCleanup`, listening for `Forcecode:StopTelemetry`, and emitting `Forcecode:Telemetry` (`{ scrollDeltaPx, recentScrollPx15s, reelSwitches60s, isChatTyping, url, ts }`). Restricts collection to `SOCIAL_DOMAINS` (`facebook.com`, `instagram.com`, `x.com`, `twitter.com`, `threads.net`, `threads.com`), drops scroll deltas `< 1` or `> 20000` px, ignores inner scroll containers smaller than 50% of viewport dimensions, debounces reel switches by `FLICK_DEBOUNCE_MS` (`900ms`), suppresses key-based reel switches inside editable inputs, and reports `isChatTyping` only within `CHAT_TYPING_WINDOW_MS` (`15000ms`) when `recentScrollPx15s < 150`.
+- **Manifests & Generated Bundle**:
+  - `[theme.json:scripts]` Sine mod manifest (`id: "forcecode"`, `version: "0.3.11"`, `js: true`, `supportsUnload: true`, `fork: ["zen", "firefox"]`) loading `chrome.css`, `preferences.json`, and `forcecode.uc.mjs` into `chrome://browser/content/browser.xhtml` (`loadOrder: 1`).
+  - `[preferences.json:property]` Declares 19 `forcecode.*` Sine/browser preference keys and defaults for Codeforces handle, daily/lock rating ranges, heat meter thresholds, feature toggles, allowlist, settings guard, debug mode, and VS Code / CPH integration.
+  - `[package.json:scripts]` Node `>=20.0.0` ESM manifest exposing `build`, `build:debug`, `check`, and `test`.
+  - `forcecode.uc.mjs` Generated IIFE bundle produced from `src/core/*` and `src/chrome/runtime.mjs` by `scripts/build.mjs` (do not edit manually; edit `src/` and rebuild).
+
+## Subdirectories & System Boundaries
+- `scripts`: [./scripts/README.md](./scripts/README.md) - Zero-dependency Node.js bundler (`build.mjs`) compiling `src/` into `forcecode.uc.mjs`.
+- `src`: [./src/README.md](./src/README.md) - Source tree containing pure domain logic (`./src/core/README.md`) and the privileged Zen/Firefox chrome runtime (`./src/chrome/README.md`).
+
+## Global Invariants
+- **Strict Mode Precedence**: Effective mode always resolves in order `"setup"` > `"emergency_pause"` > `"hard_focus_lock"` > `"daily_gate"` > `"active"` (`[src/core/heatMeter.mjs:getEffectiveMode]`).
+- **Activity-Gated Heat**: Heat and re-check dwell accrue only on the primary window when `mode === "active"`, the browser window is focused and visible, OS input idle time is below `idleSeconds * 1000`, and the active tab classifies as `kind === "feed"` (`[src/core/heatMeter.mjs:tickState]`, `[src/chrome/runtime.mjs:onTick]`).
+- **Build Scope Safety**: `scripts/build.mjs` strips relative ES imports and `export` keywords into a single IIFE (`ForcecodeSineMod`) in fixed dependency order, so all `src/` modules share one top-level scope (`[scripts/build.mjs:MODULE_ORDER]`).
+- **Host-Scoped Frame Injection**: `telemetry-frame.js` runs only on monitored social feed hosts (`SOCIAL_DOMAINS`) and `cf-capture-frame.js` runs only on `codeforces.com`, with per-`frameLoader` deduplication and clean unload hooks (`[src/chrome/runtime.mjs:ensureTelemetryFrameInjected]`, `[src/chrome/runtime.mjs:ensureCfFrameInjected]`).
+- **Non-Destructive Fallback Files**: VS Code `.cpp` fallback generation never overwrites an existing file (`[src/chrome/runtime.mjs:handleOpenInVscode]`) and strictly sanitizes filenames and Windows drive URIs (`[src/core/vscodeCph.mjs:buildVscodeFileUri]`, `[src/core/vscodeCph.mjs:sanitizeProblemFilename]`).
+
+## Global Side Effects
+- **Local Profile Persistence**: Atomically reads/writes `<profileDir>/forcecode-state.json` and `<profileDir>/forcecode-cf-cache.json` via `IOUtils`, and synchronizes state across browser windows via `Services.obs` (`forcecode:state-changed`).
+- **Browser Chrome & Content Injection**: Mutates Zen/Firefox chrome DOM, observes `forcecode.*` preferences, runs a `1000ms` chrome tick timer, injects `telemetry-frame.js` (`1000ms` `nsITimer` IPC flush) and `cf-capture-frame.js` (`USER_SHEET` CSS injection + HTML capture IPC) into matching content frames.
+- **External Network & OS Integration**: Queries `https://codeforces.com/api/...` and Codeforces problem pages over HTTPS, POSTs Competitive Companion payloads to local CPH (`http://127.0.0.1:<port>/`), launches `vscode://` URIs via OS external protocol handlers, and optionally writes fallback `.cpp` files to the configured workspace folder.
+
+## System Verification
+- Run: `npm run build && npm run check && npm test`

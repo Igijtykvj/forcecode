@@ -47,10 +47,16 @@ import {
 const XHTML_NS = "http://www.w3.org/1999/xhtml";
 const OBS_TOPIC = "forcecode:state-changed";
 const PREF_BRANCH = "forcecode.";
-const TELEMETRY_FRAME_SCRIPT = "chrome://sine/content/forcecode/telemetry-frame.js";
+const TELEMETRY_FRAME_SCRIPT =
+  typeof __FORCECODE_TELEMETRY_FRAME_URI__ === "string"
+    ? __FORCECODE_TELEMETRY_FRAME_URI__
+    : "chrome://sine/content/forcecode/telemetry-frame.js";
 const TELEMETRY_MESSAGE = "Forcecode:Telemetry";
 const TELEMETRY_STALE_MS = 5000;
-const CF_CAPTURE_FRAME_SCRIPT = "chrome://sine/content/forcecode/cf-capture-frame.js";
+const CF_CAPTURE_FRAME_SCRIPT =
+  typeof __FORCECODE_CF_CAPTURE_FRAME_URI__ === "string"
+    ? __FORCECODE_CF_CAPTURE_FRAME_URI__
+    : "chrome://sine/content/forcecode/cf-capture-frame.js";
 const CF_PROBLEM_HTML_MESSAGE = "Forcecode:ProblemHtml";
 const CF_CAPTURE_DEBUG_MESSAGE = "Forcecode:CaptureDebug";
 const CF_STOP_CAPTURE_MESSAGE = "Forcecode:StopCapture";
@@ -1318,19 +1324,25 @@ function initForcecodeWindow() {
   function renderOverlay(mode, blocked, forceRebuild = false) {
     if (!overlayEl || !overlayChromeEl || !overlayBrowserWrapEl) return;
 
+    const isLock = mode === "hard_focus_lock" || mode === "emergency_pause";
+    const gateActive = mode === "daily_gate" || isLock;
+    const targetKind = isLock ? "lock" : "daily";
+    const entry = isLock ? state.lock : state.daily;
+    const problem = gateActive ? entry?.problem || null : null;
+
     if (!blocked) {
       overlayEl.dataset.visible = "false";
-      overlayEl.classList.remove("fc-curtain-embedded");
-      overlayBrowserWrapEl.hidden = true;
       lastOverlaySignature = "";
-      destroyEmbeddedBrowser();
+      // Keep the embedded Codeforces <browser> alive while a gate/lock is still active so
+      // switching to an unlocked tab and back doesn't reload the page or lose scroll position.
+      if (!gateActive || !problem) {
+        overlayEl.classList.remove("fc-curtain-embedded");
+        overlayBrowserWrapEl.hidden = true;
+        destroyEmbeddedBrowser();
+      }
       return;
     }
 
-    const isLock = mode === "hard_focus_lock" || mode === "emergency_pause";
-    const targetKind = isLock ? "lock" : "daily";
-    const entry = isLock ? state.lock : state.daily;
-    const problem = entry?.problem || null;
     const pKey = problemKey(problem);
     const signature = [
       mode,
@@ -2161,7 +2173,15 @@ function initForcecodeWindow() {
       for (const tab of gBrowser?.tabs || []) {
         ensureCfFrameInjected(tab?.linkedBrowser);
       }
-      debugLog("Content telemetry listener ready", { script: TELEMETRY_FRAME_SCRIPT }, "event");
+      debugLog(
+        "Content telemetry listener ready",
+        {
+          script: TELEMETRY_FRAME_SCRIPT.startsWith("data:")
+            ? "inline:telemetry-frame.js"
+            : TELEMETRY_FRAME_SCRIPT,
+        },
+        "event"
+      );
     } catch (err) {
       debugLog("Content telemetry listener error", { error: err.message }, "error");
     }
